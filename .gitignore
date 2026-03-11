@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Logs
+*.log
+logs/
+
+# Database
+*.db
+
+# Env
+.env
+
+# Virtualenv
+venv/
+.venv/
+
+# Mac
+.DS_Store
+
+# Temp
+tmp/
+
+# Instance
+instance/

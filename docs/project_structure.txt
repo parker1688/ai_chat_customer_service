@@ -1,0 +1,211 @@
+.
+├── Dockerfile
+├── README.md
+├── __pycache__
+│   ├── app.cpython-311.pyc
+│   ├── app.cpython-39.pyc
+│   ├── celery_app.cpython-311.pyc
+│   ├── celery_app.cpython-39.pyc
+│   ├── extensions.cpython-311.pyc
+│   ├── extensions.cpython-39.pyc
+│   ├── wsgi.cpython-311.pyc
+│   └── wsgi.cpython-39.pyc
+├── alerts.yml
+├── api
+│   ├── __init__.py
+│   ├── __pycache__
+│   │   └── __init__.cpython-311.pyc
+│   ├── admin
+│   │   ├── __init__.py
+│   │   ├── __pycache__
+│   │   ├── agents.py
+│   │   ├── stats.py
+│   │   ├── tenants.py
+│   │   └── users.py
+│   └── v1
+│       ├── __init__.py
+│       ├── __pycache__
+│       ├── auth.py
+│       ├── chat.py
+│       └── stats.py
+├── app.py
+├── celery_app.py
+├── config
+│   ├── __init__.py
+│   ├── __pycache__
+│   │   ├── __init__.cpython-311.pyc
+│   │   ├── __init__.cpython-39.pyc
+│   │   ├── base.cpython-311.pyc
+│   │   ├── base.cpython-39.pyc
+│   │   ├── development.cpython-311.pyc
+│   │   └── development.cpython-39.pyc
+│   ├── base.py
+│   ├── development.py
+│   ├── production.py
+│   └── testing.py
+├── constants
+│   ├── __init__.py
+│   ├── cache_keys.py
+│   ├── error_codes.py
+│   ├── intent.py
+│   └── settings.py
+├── core
+│   ├── __init__.py
+│   ├── __pycache__
+│   │   ├── __init__.cpython-311.pyc
+│   │   ├── __init__.cpython-39.pyc
+│   │   ├── metrics.cpython-311.pyc
+│   │   └── metrics.cpython-39.pyc
+│   ├── auth.py
+│   ├── cache.py
+│   ├── db.py
+│   ├── doubao.py
+│   ├── metrics.py
+│   └── queue.py
+├── data
+├── decorators
+│   ├── __init__.py
+│   └── cache.py
+├── docker-compose.prod.yml
+├── docker-compose.yml
+├── docs
+│   └── project_structure.txt
+├── extensions.py
+├── instance
+│   └── dev.db
+├── logs
+├── manage.py
+├── middleware
+│   ├── __init__.py
+│   ├── __pycache__
+│   │   ├── __init__.cpython-311.pyc
+│   │   ├── __init__.cpython-39.pyc
+│   │   ├── cors.cpython-311.pyc
+│   │   ├── cors.cpython-39.pyc
+│   │   ├── logging.cpython-311.pyc
+│   │   ├── logging.cpython-39.pyc
+│   │   ├── request_id.cpython-311.pyc
+│   │   └── request_id.cpython-39.pyc
+│   ├── auth.py
+│   ├── cors.py
+│   ├── logging.py
+│   ├── metrics.py
+│   ├── quota.py
+│   └── request_id.py
+├── migrations
+│   ├── README
+│   ├── __pycache__
+│   │   └── env.cpython-311.pyc
+│   ├── alembic.ini
+│   ├── env.py
+│   ├── script.py.mako
+│   └── versions
+│       ├── 9ec088ce14d3_init_models.py
+│       └── __pycache__
+├── models
+│   ├── __init__.py
+│   ├── __pycache__
+│   │   ├── __init__.cpython-311.pyc
+│   │   ├── __init__.cpython-39.pyc
+│   │   ├── admin.cpython-311.pyc
+│   │   ├── admin.cpython-39.pyc
+│   │   ├── agent.cpython-311.pyc
+│   │   ├── agent.cpython-39.pyc
+│   │   ├── api_call.cpython-311.pyc
+│   │   ├── conversation.cpython-311.pyc
+│   │   ├── conversation.cpython-39.pyc
+│   │   ├── operation_log.cpython-311.pyc
+│   │   ├── operation_log.cpython-39.pyc
+│   │   ├── tenant.cpython-311.pyc
+│   │   └── tenant.cpython-39.pyc
+│   ├── admin.py
+│   ├── agent.py
+│   ├── conversation.py
+│   ├── operation_log.py
+│   └── tenant.py
+├── monitoring
+│   ├── alertmanager.yml
+│   ├── alerts.yml
+│   ├── grafana
+│   │   └── dashboards
+│   └── prometheus.yml
+├── nginx.conf
+├── prometheus.yml
+├── requirements-dev.txt
+├── requirements.txt
+├── rules
+│   └── intent_rules.py
+├── scripts
+│   ├── backup_db.sh
+│   └── create_admin.py
+├── services
+│   ├── __init__.py
+│   ├── agent_config_service.py
+│   ├── agent_service.py
+│   ├── billing_service.py
+│   ├── chat_service.py
+│   ├── intent_service.py
+│   ├── learning_service.py
+│   ├── stats_service.py
+│   ├── tenant_config_service.py
+│   └── tenant_service.py
+├── tasks
+│   ├── __init__.py
+│   ├── billing.py
+│   ├── email.py
+│   └── learning.py
+├── tests
+│   ├── __init__.py
+│   ├── __pycache__
+│   │   ├── __init__.cpython-311.pyc
+│   │   ├── conftest.cpython-311-pytest-7.4.0.pyc
+│   │   └── conftest.cpython-311-pytest-9.0.2.pyc
+│   ├── conftest.py
+│   ├── locustfile.py
+│   ├── test_admin_api.py
+│   ├── test_agent_api.py
+│   ├── test_agent_service.py
+│   ├── test_auth.py
+│   ├── test_chat_api.py
+│   ├── test_intent_service.py
+│   ├── test_stats_api.py
+│   └── test_tenant_service.py
+├── utils
+│   ├── __init__.py
+│   ├── email.py
+│   ├── encrypt.py
+│   ├── helpers.py
+│   ├── logger.py
+│   └── validators.py
+├── venv
+│   ├── bin
+│   │   ├── Activate.ps1
+│   │   ├── activate
+│   │   ├── activate.csh
+│   │   ├── activate.fish
+│   │   ├── alembic
+│   │   ├── celery
+│   │   ├── dotenv
+│   │   ├── flask
+│   │   ├── gunicorn
+│   │   ├── jsonschema
+│   │   ├── mako-render
+│   │   ├── normalizer
+│   │   ├── pip
+│   │   ├── pip3
+│   │   ├── pip3.11
+│   │   ├── py.test
+│   │   ├── pygmentize
+│   │   ├── pytest
+│   │   ├── python -> python3
+│   │   ├── python3 -> /Users/parker/anaconda3/bin/python3
+│   │   └── python3.11 -> python3
+│   ├── include
+│   │   ├── python3.11
+│   │   └── site
+│   ├── lib
+│   │   └── python3.11
+│   └── pyvenv.cfg
+└── wsgi.py
+
+43 directories, 166 files

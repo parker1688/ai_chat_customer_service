@@ -1,0 +1,14 @@
+{
+"title": "Tenant Monitoring",
+"panels": [
+{
+"title": "Top Tenants by Usage",
+"type": "table",
+"targets": [
+{
+"expr": "topk(10, tenant_request_count)"
+}
+]
+}
+]
+}

@@ -1,0 +1,23 @@
+{
+"title": "Business Metrics",
+"panels": [
+{
+"title": "Conversations",
+"type": "graph",
+"targets": [
+{
+"expr": "sum(conversation_total)"
+}
+]
+},
+{
+"title": "AI Cost",
+"type": "graph",
+"targets": [
+{
+"expr": "sum(doubao_cost)"
+}
+]
+}
+]
+}
