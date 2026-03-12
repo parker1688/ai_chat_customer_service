@@ -1,3 +1,7 @@
+"""
+租户服务层
+处理租户相关的业务逻辑
+"""
 import uuid
 import secrets
 from datetime import datetime
@@ -20,7 +24,6 @@ class TenantService:
     # =========================
 
     def verify_credentials(self, app_id: str, app_secret: str):
-
         tenant = Tenant.query.filter_by(app_id=app_id).first()
 
         if not tenant:
@@ -66,7 +69,6 @@ class TenantService:
     # =========================
 
     def check_quota(self, tenant_id: int, cost: int = 1):
-
         tenant = self.get_tenant(tenant_id)
 
         if not tenant:
@@ -87,7 +89,6 @@ class TenantService:
     # =========================
 
     def consume_quota(self, tenant_id: int, tokens: int, cost: int):
-
         key = f"tenant:quota:{tenant_id}:{datetime.utcnow().date()}"
 
         redis_client.client.incrby(key, int(cost * 1000))
@@ -105,7 +106,6 @@ class TenantService:
     # =========================
 
     def get_tenant(self, tenant_id: int):
-
         return Tenant.query.get(tenant_id)
 
     # =========================
@@ -127,7 +127,6 @@ class TenantService:
     # =========================
 
     def create(self, data: dict, created_by: int):
-
         # 处理日期字段
         start_date = data.get("start_date")
         end_date = data.get("end_date")
@@ -190,7 +189,6 @@ class TenantService:
     # =========================
 
     def update(self, tenant_id: int, data: dict):
-
         tenant = self.get_tenant(tenant_id)
 
         if not tenant:
@@ -288,7 +286,6 @@ class TenantService:
     # =========================
 
     def freeze(self, tenant_id: int):
-
         tenant = self.get_tenant(tenant_id)
         tenant.status = 2
         db.session.commit()
@@ -299,7 +296,6 @@ class TenantService:
     # =========================
 
     def unfreeze(self, tenant_id: int):
-
         tenant = self.get_tenant(tenant_id)
         tenant.status = 1
         db.session.commit()
@@ -310,7 +306,6 @@ class TenantService:
     # =========================
 
     def delete(self, tenant_id: int):
-
         tenant = self.get_tenant(tenant_id)
         tenant.status = 4
         db.session.commit()
@@ -321,7 +316,6 @@ class TenantService:
     # =========================
 
     def reset_secret(self, tenant_id: int):
-
         tenant = self.get_tenant(tenant_id)
         tenant.app_secret = self.generate_secret()
         db.session.commit()
@@ -332,7 +326,6 @@ class TenantService:
     # =========================
 
     def list(self, page=1, per_page=20, search=None, status=None):
-
         query = Tenant.query
 
         if search:
@@ -347,7 +340,7 @@ class TenantService:
                 )
             )
 
-        if status:
+        if status is not None:
             query = query.filter(Tenant.status == status)
 
         return query.order_by(Tenant.id.desc()).paginate(page=page, per_page=per_page, error_out=False)
@@ -359,24 +352,32 @@ class TenantService:
     def get_all_roles(self):
         """获取所有角色（不过滤状态）"""
         try:
-        # 直接返回所有角色，不添加 status 过滤
             return Role.query.all()
         except Exception as e:
             print(f"获取角色列表异常: {e}")
             return []
 
     # =========================
+    # 获取租户角色
+    # =========================
+    
+    def get_tenant_roles(self, tenant_id):
+        """获取租户的角色列表"""
+        from models.role import Role
+        
+        roles = Role.query.filter_by(tenant_id=tenant_id).all()
+        return roles
+
+    # =========================
     # 接近配额租户
     # =========================
 
     def get_near_limit_tenants(self, threshold=0.8):
-
         tenants = Tenant.query.filter_by(status=1).all()
 
         result = []
 
         for tenant in tenants:
-
             key = f"tenant:quota:{tenant.id}:{datetime.utcnow().date()}"
             used = redis_client.get(key)
             used = int(used) if used else 0
@@ -391,7 +392,6 @@ class TenantService:
     # =========================
 
     def generate_app_id(self):
-
         return uuid.uuid4().hex[:16]
 
     # =========================
@@ -399,7 +399,6 @@ class TenantService:
     # =========================
 
     def generate_secret(self):
-
         return secrets.token_hex(32)
 
     # =========================
@@ -407,7 +406,6 @@ class TenantService:
     # =========================
 
     def _log(self, admin_id, action, target_type, target_id, details):
-
         log = OperationLog(
             admin_id=admin_id,
             action=action,
@@ -415,5 +413,5 @@ class TenantService:
             target_id=target_id,
             details=details
         )
-
         db.session.add(log)
+        db.session.commit()

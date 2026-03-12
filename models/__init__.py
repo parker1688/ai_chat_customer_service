@@ -14,6 +14,7 @@ from .admin import Admin
 from .agent import Agent, TenantAgentConfig
 from .user import User  # User 要在 Conversation 之前导入，因为 Conversation 依赖 User
 from .knowledge_base import KnowledgeBase
+from .knowledge_history import KnowledgeHistory  # 新增
 from .system_config import SystemConfig
 
 # 导入依赖 User 的模型
@@ -59,6 +60,7 @@ __all__ = [
     
     # knowledge
     "KnowledgeBase",
+    "KnowledgeHistory",  # 新增
     
     # operation log
     "OperationLog",

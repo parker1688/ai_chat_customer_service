@@ -52,6 +52,15 @@ class KnowledgeBase(db.Model):
     # 状态
     is_active = db.Column(db.Boolean, default=True)  # 是否启用
 
+    # ========== 新增：历史记录关系（使用字符串引用） ==========
+    histories = db.relationship(
+        'KnowledgeHistory',  # 使用字符串引用
+        back_populates='knowledge',
+        lazy='dynamic',
+        cascade='all, delete-orphan'
+    )
+    # ======================================
+
     __table_args__ = (
         db.Index('idx_knowledge_tenant_category', 'tenant_id', 'category'),
         db.Index('idx_knowledge_tenant_active', 'tenant_id', 'is_active'),
@@ -74,6 +83,12 @@ class KnowledgeBase(db.Model):
             'last_used': self.last_used.isoformat() if self.last_used else None,
             'is_active': self.is_active
         }
+
+    def get_latest_version(self):
+        """获取当前知识的最新版本号"""
+        if self.histories.count() > 0:
+            return self.histories.order_by(db.desc('version')).first().version
+        return 0
 
     def __repr__(self):
         return f"<KnowledgeBase {self.id}: {self.category}>"

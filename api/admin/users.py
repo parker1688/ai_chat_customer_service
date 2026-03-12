@@ -112,7 +112,7 @@ def login():
         algorithm="HS256"
     )
 
-    # 记录成功登录日志 - 现在可以传入 ip_address 和 user_agent
+    # 记录成功登录日志
     LogService.log_login(
         username=username,
         user_type='admin',
@@ -165,19 +165,19 @@ def logout():
     try:
         # 记录登出日志
         LogService.log_logout(
-            username=g.username,
+            username=g.get('admin_username') or g.get('username') or 'system',
             user_type='admin',
-            user_id=g.admin_id
+            user_id=g.get('admin_id', 0)
         )
 
         # 记录操作日志
         LogService.log_operation(
-            operator=g.username,
+            operator=g.get('admin_username') or g.get('username') or 'system',
             operator_type='admin',
-            operator_id=g.admin_id,
+            operator_id=g.get('admin_id', 0),
             module='auth',
             action='logout',
-            description=f'管理员 {g.username} 登出系统',
+            description=f'管理员登出系统',
             request_method='POST',
             request_path='/api/admin/users/logout',
             request_id=getattr(g, 'request_id', None)
@@ -244,9 +244,6 @@ def list_users():
         return error("get_users_failed", 500)
 
 
-# ===================================
-# 修复：获取用户详情
-# ===================================
 @bp.route("/<int:user_id>", methods=["GET"])
 @require_admin
 def get_user(user_id):
@@ -254,34 +251,61 @@ def get_user(user_id):
     获取用户详情
     """
     try:
+        current_app.logger.info(f"========== 开始处理用户详情请求 ==========")
+        current_app.logger.info(f"user_id: {user_id}")
+        current_app.logger.info(f"admin_id: {g.get('admin_id')}")
+        current_app.logger.info(f"admin_username: {g.get('admin_username')}")
+        
+        # 获取用户
         user = user_service.get_user(user_id)
-
+        current_app.logger.info(f"查询用户结果: {user is not None}")
+        
         if not user:
+            current_app.logger.warning(f"用户不存在: {user_id}")
             return error("user_not_found", 404)
 
-        # 获取用户名称用于日志 - 使用 nickname 或 user_id
+        # 记录用户基本信息
+        current_app.logger.info(f"用户基本信息: id={user.id}, user_id={user.user_id}, nickname={user.nickname}, tenant_id={user.tenant_id}")
+        
+        # 检查租户关系
+        current_app.logger.info(f"user.tenant: {user.tenant}")
+        if user.tenant:
+            current_app.logger.info(f"user.tenant.platform_name: {user.tenant.platform_name}")
+        
+        # 获取用户名称用于日志
         user_name = user.nickname or user.user_id or str(user_id)
 
         # 记录查看详情日志
-        LogService.log_operation(
-            operator=g.username,
-            operator_type='admin',
-            operator_id=g.admin_id,
-            module='user',
-            action='view',
-            resource_type='user',
-            resource_id=user.id,
-            resource_name=user_name,
-            description=f'查看用户 {user_name} 详情',
-            request_method='GET',
-            request_path=f'/api/admin/users/{user_id}',
-            request_id=getattr(g, 'request_id', None)
-        )
+        try:
+            LogService.log_operation(
+                operator=g.get('admin_username') or g.get('username') or 'system',
+                operator_type='admin',
+                operator_id=g.get('admin_id', 0),
+                module='user',
+                action='view',
+                resource_type='user',
+                resource_id=user.id,
+                resource_name=user_name,
+                description=f'查看用户 {user_name} 详情',
+                request_method='GET',
+                request_path=f'/api/admin/users/{user_id}',
+                request_id=getattr(g, 'request_id', None)
+            )
+            current_app.logger.info("日志记录成功")
+        except Exception as e:
+            current_app.logger.error(f"日志记录失败: {str(e)}")
 
-        return success(user.to_dict())
+        # 调用 to_dict
+        try:
+            user_dict = user.to_dict()
+            current_app.logger.info(f"to_dict 成功, 返回字段数: {len(user_dict)}")
+            return success(user_dict)
+        except Exception as e:
+            current_app.logger.error(f"to_dict 失败: {str(e)}", exc_info=True)
+            return error("user_to_dict_failed", 500)
 
     except Exception as e:
-        current_app.logger.error(f"获取用户详情失败: {str(e)}")
+        current_app.logger.error(f"获取用户详情失败: {str(e)}", exc_info=True)
         return error("get_user_failed", 500)
 
 
@@ -314,9 +338,9 @@ def update_user(user_id):
 
         # 记录操作日志
         LogService.log_operation(
-            operator=g.username,
+            operator=g.get('admin_username') or g.get('username') or 'system',
             operator_type='admin',
-            operator_id=g.admin_id,
+            operator_id=g.get('admin_id', 0),
             module='user',
             action='update',
             resource_type='user',
@@ -376,9 +400,9 @@ def delete_user(user_id):
 
         # 记录操作日志
         LogService.log_operation(
-            operator=g.username,
+            operator=g.get('admin_username') or g.get('username') or 'system',
             operator_type='admin',
-            operator_id=g.admin_id,
+            operator_id=g.get('admin_id', 0),
             module='user',
             action='delete' if hard_delete else 'soft_delete',
             resource_type='user',
@@ -399,7 +423,7 @@ def delete_user(user_id):
 
 
 # ===================================
-# 修复：获取用户画像
+# 获取用户画像
 # ===================================
 @bp.route("/<int:user_id>/profile", methods=["GET"])
 @require_admin
@@ -413,29 +437,33 @@ def get_user_profile(user_id):
         if not profile:
             return error("user_not_found", 404)
 
-        # 获取用户名称用于日志 - 使用 nickname 或 user_id
+        # 获取用户名称用于日志
         user_name = profile.get('nickname') or profile.get('user_id') or str(user_id)
 
         # 记录查看画像日志
-        LogService.log_operation(
-            operator=g.username,
-            operator_type='admin',
-            operator_id=g.admin_id,
-            module='user',
-            action='view_profile',
-            resource_type='user',
-            resource_id=user_id,
-            resource_name=user_name,
-            description=f'查看用户 {user_name} 画像',
-            request_method='GET',
-            request_path=f'/api/admin/users/{user_id}/profile',
-            request_id=getattr(g, 'request_id', None)
-        )
+        try:
+            LogService.log_operation(
+                operator=g.get('admin_username') or g.get('username') or 'system',
+                operator_type='admin',
+                operator_id=g.get('admin_id', 0),
+                module='user',
+                action='view_profile',
+                resource_type='user',
+                resource_id=user_id,
+                resource_name=user_name,
+                description=f'查看用户 {user_name} 画像',
+                request_method='GET',
+                request_path=f'/api/admin/users/{user_id}/profile',
+                request_id=getattr(g, 'request_id', None)
+            )
+        except Exception as log_error:
+            current_app.logger.error(f"日志记录失败: {str(log_error)}")
+            # 继续执行，不中断主流程
 
         return success(profile)
 
     except Exception as e:
-        current_app.logger.error(f"获取用户画像失败: {str(e)}")
+        current_app.logger.error(f"获取用户画像失败: {str(e)}", exc_info=True)
         return error("get_profile_failed", 500)
 
 
@@ -494,9 +522,9 @@ def add_user_tag(user_id):
         
         # 记录操作日志
         LogService.log_operation(
-            operator=g.username,
+            operator=g.get('admin_username') or g.get('username') or 'system',
             operator_type='admin',
-            operator_id=g.admin_id,
+            operator_id=g.get('admin_id', 0),
             module='user',
             action='add_tag',
             resource_type='user',
@@ -544,9 +572,9 @@ def remove_user_tag(user_id, tag):
         
         # 记录操作日志
         LogService.log_operation(
-            operator=g.username,
+            operator=g.get('admin_username') or g.get('username') or 'system',
             operator_type='admin',
-            operator_id=g.admin_id,
+            operator_id=g.get('admin_id', 0),
             module='user',
             action='remove_tag',
             resource_type='user',
@@ -659,9 +687,9 @@ def batch_add_tags():
 
         # 记录操作日志
         LogService.log_operation(
-            operator=g.username,
+            operator=g.get('admin_username') or g.get('username') or 'system',
             operator_type='admin',
-            operator_id=g.admin_id,
+            operator_id=g.get('admin_id', 0),
             module='user',
             action='batch_add_tags',
             resource_type='user',
@@ -721,9 +749,9 @@ def batch_update_status():
 
         # 记录操作日志
         LogService.log_operation(
-            operator=g.username,
+            operator=g.get('admin_username') or g.get('username') or 'system',
             operator_type='admin',
-            operator_id=g.admin_id,
+            operator_id=g.get('admin_id', 0),
             module='user',
             action='batch_update_status',
             resource_type='user',
@@ -768,9 +796,9 @@ def export_users():
 
         # 记录操作日志
         LogService.log_operation(
-            operator=g.username,
+            operator=g.get('admin_username') or g.get('username') or 'system',
             operator_type='admin',
-            operator_id=g.admin_id,
+            operator_id=g.get('admin_id', 0),
             module='user',
             action='export',
             resource_type='user',
@@ -862,3 +890,98 @@ def search_users():
 @bp.route("/test", methods=["GET"])
 def test():
     return jsonify({"code": 0, "message": "users blueprint is working"})
+
+
+# ===================================
+# 调试路由 - 用于排查用户详情问题
+# ===================================
+@bp.route("/debug/<int:user_id>", methods=["GET"])
+@require_admin
+def debug_user(user_id):
+    """
+    调试路由：详细输出用户信息
+    """
+    try:
+        from models.user import User
+        from sqlalchemy.orm import joinedload
+        import traceback
+        
+        current_app.logger.info(f"调试用户: user_id={user_id}, admin_id={g.get('admin_id')}")
+        
+        # 使用 joinedload 预加载租户关系
+        user = User.query.options(joinedload(User.tenant)).get(user_id)
+        
+        if not user:
+            return jsonify({"code": 404, "message": "user_not_found"}), 404
+        
+        # 收集调试信息
+        debug_info = {
+            "user_exists": True,
+            "user_id": user.id,
+            "user_id_str": user.user_id,
+            "tenant_id": user.tenant_id,
+            "tenant_exists": user.tenant is not None,
+        }
+        
+        if user.tenant:
+            debug_info["tenant_name"] = user.tenant.platform_name
+            debug_info["tenant_status"] = user.tenant.status
+        else:
+            # 尝试直接查询租户
+            from models.tenant import Tenant
+            tenant = Tenant.query.get(user.tenant_id)
+            debug_info["direct_tenant_query"] = tenant is not None
+            if tenant:
+                debug_info["direct_tenant_name"] = tenant.platform_name
+        
+        # 测试 to_dict
+        try:
+            user_dict = user.to_dict()
+            debug_info["to_dict_success"] = True
+            debug_info["dict_keys"] = list(user_dict.keys())
+        except Exception as e:
+            debug_info["to_dict_success"] = False
+            debug_info["to_dict_error"] = str(e)
+            debug_info["traceback"] = traceback.format_exc()
+        
+        return jsonify({
+            "code": 0,
+            "data": debug_info
+        })
+        
+    except Exception as e:
+        current_app.logger.error(f"调试失败: {str(e)}", exc_info=True)
+        return jsonify({"code": 500, "message": str(e)}), 500
+
+
+# ===================================
+# 简化版用户详情 - 用于测试
+# ===================================
+@bp.route("/simple/<int:user_id>", methods=["GET"])
+@require_admin
+def get_user_simple(user_id):
+    """
+    简化版获取用户详情
+    """
+    try:
+        from models.user import User
+        
+        user = User.query.get(user_id)
+        
+        if not user:
+            return jsonify({"code": 404, "message": "user_not_found"}), 404
+        
+        # 手动构建返回数据，避免使用 to_dict
+        data = {
+            "id": user.id,
+            "user_id": user.user_id,
+            "nickname": user.nickname,
+            "tenant_id": user.tenant_id,
+            "status": user.status
+        }
+        
+        return jsonify({"code": 0, "data": data})
+        
+    except Exception as e:
+        current_app.logger.error(f"简化版获取用户失败: {str(e)}", exc_info=True)
+        return jsonify({"code": 500, "message": str(e)}), 500

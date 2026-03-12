@@ -137,13 +137,27 @@ class User(db.Model):
         return self.api_key_expires_at
 
     def to_dict(self):
-        """转换为字典"""
+        """转换为字典 - 修复版：安全处理租户名称"""
+        # 安全地获取租户名称
+        tenant_name = None
+        if self.tenant:
+            tenant_name = self.tenant.platform_name
+        elif self.tenant_id:
+            # 如果租户对象不存在，尝试从数据库查询
+            try:
+                from models.tenant import Tenant
+                tenant = Tenant.query.get(self.tenant_id)
+                tenant_name = tenant.platform_name if tenant else f"租户{self.tenant_id}"
+            except:
+                # 如果查询失败，返回一个默认值
+                tenant_name = f"租户{self.tenant_id}"
+        
         return {
             'id': self.id,
             'user_id': self.user_id,
             'original_user_id': self.original_user_id,
             'tenant_id': self.tenant_id,
-            'tenant_name': self.tenant.platform_name if self.tenant else None,
+            'tenant_name': tenant_name,  # 使用安全获取的租户名称
             'nickname': self.nickname,
             'avatar': self.avatar,
             'email': self.email,
@@ -171,9 +185,8 @@ class User(db.Model):
             'api_key_expires_at': self.api_key_expires_at.isoformat() if self.api_key_expires_at else None
         }
 
-    # 修复：增强 to_profile_dict 方法，返回更多字段
     def to_profile_dict(self):
-        """转换为用户画像字典"""
+        """转换为用户画像字典 - 修复版"""
         return {
             'id': self.id,
             'user_id': self.user_id,
@@ -295,3 +308,4 @@ class User(db.Model):
         self.total_withdraw = (self.total_withdraw or 0) + amount
         self.last_withdraw_time = datetime.utcnow()
         db.session.commit()
+        

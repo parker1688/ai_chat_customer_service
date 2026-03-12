@@ -1,265 +1,27 @@
-from sqlalchemy import text, or_
+# /Users/parker/ai_chat_customer_service/services/knowledge_service.py
+"""
+知识库服务层
+"""
+from datetime import datetime
+from typing import List, Dict, Any, Optional
+from sqlalchemy import or_, func, desc
+
 from extensions import db
 from models.knowledge_base import KnowledgeBase
+from models.knowledge_history import KnowledgeHistory
 from models.admin import Admin
-from services.embedding_service import EmbeddingService
-from typing import List, Dict, Optional
-from datetime import datetime
 
 
 class KnowledgeService:
-    """
-    知识库服务 - RAG 核心实现
-    向量搜索优先，关键词搜索作为 fallback
-    """
+    """知识库服务类"""
 
     def __init__(self):
-        """初始化知识库服务"""
-        self.embedding_service = EmbeddingService()
+        pass
 
-    # =====================================
-    # 向量搜索（核心 RAG）
-    # =====================================
-
-    def vector_search(
-        self,
-        tenant_id: int,
-        query: str,
-        top_k: int = 5
-    ) -> List[Dict]:
+    def get_knowledge_list(self, tenant_id: Optional[int] = None, category: Optional[str] = None,
+                           status: Optional[str] = None, page: int = 1, per_page: int = 20):
         """
-        向量相似度搜索
-        
-        Args:
-            tenant_id: 租户ID
-            query: 查询文本
-            top_k: 返回结果数量
-            
-        Returns:
-            List[Dict]: 搜索结果列表，包含 response, category, score 等
-        """
-        # 1. 生成查询向量
-        embedding = self.embedding_service.embed(query)
-
-        if not embedding:
-            print(f"⚠️ 向量生成失败: {query[:50]}...")
-            return []
-
-        # 2. 执行向量搜索（使用 pgvector）
-        sql = """
-        SELECT
-            id,
-            category,
-            keywords,
-            response,
-            use_count,
-            1 - (embedding <=> :embedding) AS score
-        FROM knowledge_base
-        WHERE tenant_id = :tenant_id
-        AND is_active = true
-        ORDER BY embedding <=> :embedding
-        LIMIT :top_k
-        """
-
-        result = db.session.execute(
-            text(sql),
-            {
-                "tenant_id": tenant_id,
-                "embedding": embedding,
-                "top_k": top_k
-            }
-        )
-
-        # 3. 格式化结果
-        rows = []
-        for row in result:
-            rows.append({
-                "id": row.id,
-                "category": row.category,
-                "keywords": row.keywords,
-                "response": row.response,
-                "score": float(row.score)
-            })
-            # 更新使用统计
-            self._update_usage(row.id)
-
-        if rows:
-            print(f"✅ 向量搜索完成: {len(rows)} 条结果")
-        else:
-            print("ℹ️ 向量搜索无结果")
-
-        return rows
-
-    # =====================================
-    # 关键词搜索（fallback）
-    # =====================================
-
-    def keyword_search(
-        self,
-        tenant_id: int,
-        query: str,
-        top_k: int = 5
-    ) -> List[Dict]:
-        """
-        关键词搜索（当向量搜索无结果时的后备方案）
-        匹配分类和关键词
-        """
-        sql = """
-        SELECT
-            id,
-            category,
-            keywords,
-            response,
-            1 AS score
-        FROM knowledge_base
-        WHERE tenant_id = :tenant_id
-        AND is_active = true
-        AND (
-            category ILIKE :query
-            OR keywords ILIKE :query
-            OR response ILIKE :query
-        )
-        LIMIT :top_k
-        """
-
-        result = db.session.execute(
-            text(sql),
-            {
-                "tenant_id": tenant_id,
-                "query": f"%{query}%",
-                "top_k": top_k
-            }
-        )
-
-        rows = []
-        for row in result:
-            rows.append({
-                "id": row.id,
-                "category": row.category,
-                "keywords": row.keywords,
-                "response": row.response,
-                "score": 1.0
-            })
-            # 更新使用统计
-            self._update_usage(row.id)
-
-        if rows:
-            print(f"✅ 关键词搜索完成: {len(rows)} 条结果")
-
-        return rows
-
-    # =====================================
-    # RAG 搜索入口
-    # =====================================
-
-    def search(
-        self,
-        tenant_id: int,
-        query: str,
-        top_k: int = 5
-    ) -> List[Dict]:
-        """
-        RAG 搜索入口 - 向量优先，关键词后备
-        
-        Args:
-            tenant_id: 租户ID
-            query: 查询文本
-            top_k: 返回结果数量
-            
-        Returns:
-            List[Dict]: 搜索结果列表
-        """
-        # 1. 先尝试向量搜索
-        results = self.vector_search(
-            tenant_id,
-            query,
-            top_k
-        )
-
-        # 2. 如果有结果，直接返回
-        if results:
-            return results
-
-        # 3. 无结果时使用关键词搜索作为 fallback
-        print("ℹ️ 向量搜索无结果，使用关键词搜索")
-        return self.keyword_search(
-            tenant_id,
-            query,
-            top_k
-        )
-
-    # =====================================
-    # 知识管理
-    # =====================================
-
-    def create_knowledge(self, data: dict, created_by: int) -> KnowledgeBase:
-        """
-        创建知识条目
-        """
-        # 生成 embedding
-        embedding = self.embedding_service.embed(data.get("response", ""))
-
-        if not embedding or len(embedding) != 1536:
-            embedding = [0.0] * 1536
-
-        knowledge = KnowledgeBase(
-            tenant_id=data["tenant_id"],
-            category=data["category"],
-            keywords=data.get("keywords", ""),
-            response=data["response"],
-            title=data.get("title", ""),
-            content=data.get("content", data["response"]),
-            embedding=embedding,
-            created_by=created_by,
-            is_active=data.get("is_active", True)
-        )
-
-        db.session.add(knowledge)
-        db.session.commit()
-
-        return knowledge
-
-    def update_knowledge(self, knowledge_id: int, data: dict) -> KnowledgeBase:
-        """
-        更新知识条目
-        """
-        knowledge = KnowledgeBase.query.get(knowledge_id)
-        if not knowledge:
-            return None
-
-        # 更新字段
-        updatable_fields = ['category', 'keywords', 'response', 'title', 'content', 'is_active']
-        for field in updatable_fields:
-            if field in data:
-                setattr(knowledge, field, data[field])
-
-        # 如果回复话术有更新，重新生成 embedding
-        if 'response' in data and data['response'] != knowledge.response:
-            embedding = self.embedding_service.embed(data['response'])
-            if embedding and len(embedding) == 1536:
-                knowledge.embedding = embedding
-
-        knowledge.updated_at = datetime.utcnow()
-        db.session.commit()
-
-        return knowledge
-
-    def delete_knowledge(self, knowledge_id: int) -> bool:
-        """
-        删除知识条目
-        """
-        knowledge = KnowledgeBase.query.get(knowledge_id)
-        if not knowledge:
-            return False
-
-        db.session.delete(knowledge)
-        db.session.commit()
-        return True
-
-    def get_knowledge_list(self, tenant_id: int = None, category: str = None, 
-                          page: int = 1, per_page: int = 20):
-        """
-        获取知识库列表 - 修复版
+        获取知识库列表
         """
         try:
             query = KnowledgeBase.query
@@ -268,88 +30,240 @@ class KnowledgeService:
                 query = query.filter_by(tenant_id=tenant_id)
             if category:
                 query = query.filter_by(category=category)
+            if status == 'pending':
+                query = query.filter_by(is_active=False)
+            elif status == 'active':
+                query = query.filter_by(is_active=True)
 
-            pagination = query.order_by(KnowledgeBase.id.desc()).paginate(
+            pagination = query.order_by(desc(KnowledgeBase.id)).paginate(
                 page=page, per_page=per_page, error_out=False
             )
 
             # 获取创建人信息
             items = []
-            for item in pagination.items:
-                # 手动构建字典，避免调用可能不存在的 to_dict 方法
-                item_dict = {
-                    'id': item.id,
-                    'tenant_id': item.tenant_id,
-                    'category': item.category,
-                    'keywords': item.keywords,
-                    'response': item.response,
-                    'title': getattr(item, 'title', ''),
-                    'content': getattr(item, 'content', ''),
-                    'use_count': getattr(item, 'use_count', 0),
-                    'last_used': item.last_used.isoformat() if hasattr(item, 'last_used') and item.last_used else None,
-                    'is_active': item.is_active,
-                    'created_at': item.created_at.isoformat() if item.created_at else None,
-                    'updated_at': item.updated_at.isoformat() if hasattr(item, 'updated_at') and item.updated_at else None
-                }
-                
-                # 添加创建人信息
-                if hasattr(item, 'created_by') and item.created_by:
-                    creator = Admin.query.get(item.created_by)
-                    item_dict['creator_name'] = creator.username if creator else None
-                    item_dict['created_by'] = item.created_by
-                
+            for knowledge in pagination.items:
+                item_dict = knowledge.to_dict()
+                # 获取创建人名称
+                if knowledge.created_by:
+                    admin = Admin.query.get(knowledge.created_by)
+                    item_dict['creator_name'] = admin.username if admin else 'system'
+                else:
+                    item_dict['creator_name'] = 'system'
                 items.append(item_dict)
 
             return {
                 'items': items,
                 'total': pagination.total,
-                'page': page,
-                'per_page': per_page,
+                'page': pagination.page,
+                'per_page': pagination.per_page,
                 'pages': pagination.pages
             }
-            
-        except Exception as e:
-            print(f"获取知识库列表失败: {str(e)}")
-            # 返回空数据，避免前端崩溃
-            return {
-                'items': [],
-                'total': 0,
-                'page': page,
-                'per_page': per_page,
-                'pages': 0
-            }
 
-    def _update_usage(self, knowledge_id: int):
+        except Exception as e:
+            raise Exception(f"获取知识库列表失败: {str(e)}")
+
+    def create_knowledge(self, data: Dict[str, Any], created_by: int) -> KnowledgeBase:
         """
-        更新使用统计
+        创建知识条目
+        """
+        try:
+            knowledge = KnowledgeBase(
+                tenant_id=data.get('tenant_id'),
+                category=data.get('category'),
+                content=data.get('content'),
+                response=data.get('response'),
+                keywords=data.get('keywords', ''),
+                is_active=False,  # 默认禁用，等待审核
+                created_by=created_by
+            )
+
+            db.session.add(knowledge)
+            db.session.flush()
+
+            # 记录创建历史
+            history = KnowledgeHistory(
+                knowledge_id=knowledge.id,
+                version=1,
+                content=knowledge.content,
+                response=knowledge.response,
+                category=knowledge.category,
+                keywords=knowledge.keywords,
+                changed_by=created_by,
+                change_type='create',
+                change_description='创建知识条目'
+            )
+            db.session.add(history)
+            db.session.commit()
+
+            return knowledge
+
+        except Exception as e:
+            db.session.rollback()
+            raise Exception(f"创建知识失败: {str(e)}")
+
+    def update_knowledge(self, knowledge_id: int, data: Dict[str, Any]) -> Optional[KnowledgeBase]:
+        """
+        更新知识条目
         """
         try:
             knowledge = KnowledgeBase.query.get(knowledge_id)
-            if knowledge:
-                knowledge.use_count = (knowledge.use_count or 0) + 1
-                knowledge.last_used = datetime.utcnow()
-                db.session.commit()
-        except:
-            # 静默失败，不影响主流程
-            pass
+            if not knowledge:
+                return None
 
-    # =====================================
-    # 文本切块（保留原有功能）
-    # =====================================
+            # 获取当前最大版本号
+            max_version = db.session.query(func.max(KnowledgeHistory.version))\
+                .filter_by(knowledge_id=knowledge_id).scalar() or 0
 
-    def split_text(self, text: str, chunk_size: int = 300, overlap: int = 50) -> List[str]:
+            # 记录变更前的状态
+            old_content = knowledge.content
+            old_response = knowledge.response
+
+            # 更新字段
+            if 'category' in data:
+                knowledge.category = data['category']
+            if 'content' in data:
+                knowledge.content = data['content']
+            if 'response' in data:
+                knowledge.response = data['response']
+            if 'keywords' in data:
+                knowledge.keywords = data['keywords']
+            if 'is_active' in data:
+                knowledge.is_active = data['is_active']
+
+            knowledge.updated_at = datetime.utcnow()
+            db.session.flush()
+
+            # 记录更新历史
+            history = KnowledgeHistory(
+                knowledge_id=knowledge.id,
+                version=max_version + 1,
+                content=knowledge.content,
+                response=knowledge.response,
+                category=knowledge.category,
+                keywords=knowledge.keywords,
+                changed_by=data.get('changed_by'),
+                change_type='update',
+                change_description='更新知识条目'
+            )
+            db.session.add(history)
+            db.session.commit()
+
+            return knowledge
+
+        except Exception as e:
+            db.session.rollback()
+            raise Exception(f"更新知识失败: {str(e)}")
+
+    def delete_knowledge(self, knowledge_id: int) -> bool:
         """
-        文本切块
+        删除知识条目
         """
-        chunks = []
+        try:
+            knowledge = KnowledgeBase.query.get(knowledge_id)
+            if not knowledge:
+                return False
 
-        start = 0
-        text_length = len(text)
+            # 历史记录会通过外键级联删除
+            db.session.delete(knowledge)
+            db.session.commit()
+            return True
 
-        while start < text_length:
-            end = start + chunk_size
-            chunk = text[start:end]
-            chunks.append(chunk)
-            start = end - overlap
+        except Exception as e:
+            db.session.rollback()
+            raise Exception(f"删除知识失败: {str(e)}")
 
-        return chunks
+    def batch_create_knowledge(self, items: List[Dict], created_by: int) -> Dict:
+        """
+        批量创建知识条目
+        items: 知识条目列表
+        created_by: 创建人ID
+        返回: 导入结果统计
+        """
+        try:
+            success_count = 0
+            fail_count = 0
+            fail_details = []
+
+            for index, item in enumerate(items):
+                try:
+                    # 验证必填字段
+                    if not item.get('category'):
+                        fail_count += 1
+                        fail_details.append(f"第{index+1}行: 分类不能为空")
+                        continue
+                    if not item.get('content'):
+                        fail_count += 1
+                        fail_details.append(f"第{index+1}行: 问题不能为空")
+                        continue
+                    if not item.get('response'):
+                        fail_count += 1
+                        fail_details.append(f"第{index+1}行: 答案不能为空")
+                        continue
+                    
+                    # 创建知识条目（默认禁用，等待审核）
+                    knowledge = KnowledgeBase(
+                        tenant_id=item.get('tenant_id'),
+                        category=item['category'],
+                        content=item['content'],
+                        response=item['response'],
+                        keywords=item.get('keywords', ''),
+                        is_active=False,  # 默认禁用
+                        created_by=created_by
+                    )
+                    
+                    db.session.add(knowledge)
+                    db.session.flush()  # 获取 ID
+                    
+                    # 记录创建历史
+                    history = KnowledgeHistory(
+                        knowledge_id=knowledge.id,
+                        version=1,
+                        content=knowledge.content,
+                        response=knowledge.response,
+                        category=knowledge.category,
+                        keywords=knowledge.keywords,
+                        changed_by=created_by,
+                        change_type='import',
+                        change_description='批量导入创建'
+                    )
+                    db.session.add(history)
+                    
+                    success_count += 1
+                    
+                except Exception as e:
+                    fail_count += 1
+                    fail_details.append(f"第{index+1}行: {str(e)}")
+                    continue
+            
+            db.session.commit()
+            
+            return {
+                'success': success_count,
+                'fail': fail_count,
+                'fail_details': fail_details[:20]  # 只返回前20条错误
+            }
+            
+        except Exception as e:
+            db.session.rollback()
+            raise Exception(f"批量创建失败: {str(e)}")
+
+    def audit_knowledge(self, knowledge_id: int, approved: bool, auditor_id: int, comment: str = '') -> bool:
+        """
+        审核知识条目
+        approved: True=通过, False=拒绝
+        """
+        try:
+            knowledge = KnowledgeBase.query.get(knowledge_id)
+            if not knowledge:
+                return False
+
+            # 审核通过时自动启用，拒绝时保持禁用
+            knowledge.is_active = approved
+            # 可以添加审核记录字段（如果需要扩展表结构）
+            
+            db.session.commit()
+            return True
+
+        except Exception as e:
+            db.session.rollback()
+            raise Exception(f"审核失败: {str(e)}")

@@ -1,3 +1,4 @@
+#api/admin/tenants.py
 from flask import Blueprint, request, g, current_app
 from flasgger import swag_from
 from datetime import datetime
@@ -5,10 +6,8 @@ from datetime import datetime
 from middleware.auth import require_admin
 from services.tenant_service import TenantService
 from services.stats_service import StatsService
-from models.operation_log import OperationLog
-from models.role import Role
+from services.log_service import LogService  # 添加这个导入
 
-# 修改：在蓝图定义中添加 url_prefix
 bp = Blueprint("admin_tenants", __name__, url_prefix="/api/admin/tenants")
 
 tenant_service = TenantService()
@@ -40,7 +39,6 @@ def error(message, code=400):
 
 def check_permission():
     role = g.admin_role
-
     if role not in ["super_admin", "business"]:
         raise Exception("permission_denied")
 
@@ -59,16 +57,13 @@ def list_tenants():
         search = request.args.get("search")
         status = request.args.get("status")
 
-        # 参数验证
         if page < 1:
             return error("page must be greater than 0", 400)
         if per_page < 1 or per_page > 100:
             return error("per_page must be between 1 and 100", 400)
 
-        # 获取分页对象
         pagination = tenant_service.list(page, per_page, search, status)
         
-        # 手动转换分页对象为可序列化的字典
         result = {
             "items": [tenant.to_dict() for tenant in pagination.items],
             "total": pagination.total,
@@ -103,17 +98,15 @@ def create_tenant():
 
         data = request.json or {}
 
-        # 验证必要字段
         required_fields = [
             "platform_name", "platform_code", "contact_name", 
             "contact_email", "contact_phone", "start_date", "end_date",
-            "username"  # 新增必填字段
+            "username"
         ]
         for field in required_fields:
             if field not in data:
                 return error(f"missing required field: {field}", 400)
 
-        # 确保日期字段不为空且有正确格式
         start_date = data.get("start_date")
         end_date = data.get("end_date")
         
@@ -122,36 +115,39 @@ def create_tenant():
         if not end_date:
             return error("end_date is required", 400)
         
-        # 验证日期格式
         try:
             datetime.fromisoformat(start_date.replace('Z', '+00:00'))
             datetime.fromisoformat(end_date.replace('Z', '+00:00'))
         except ValueError:
             return error("Invalid date format. Use ISO format (YYYY-MM-DD)", 400)
 
-        # 验证密码
         if not data.get("password"):
             return error("password is required", 400)
         if len(data.get("password")) < 6:
             return error("password must be at least 6 characters", 400)
 
-        tenant = tenant_service.create(
-            data,
-            created_by=g.admin_id
-        )
+        tenant = tenant_service.create(data, created_by=g.admin_id)
 
-        # 记录操作日志
-        OperationLog.log(
-            g.admin_id,
-            "create_tenant",
-            "tenant",
-            tenant.id,
-            {
+        # 使用 LogService 记录日志
+        LogService.log_operation(
+            operator=g.get('admin_username') or g.get('username') or 'system',
+            operator_type='admin',
+            operator_id=g.admin_id,
+            module='tenant',
+            action='create',
+            resource_type='tenant',
+            resource_id=tenant.id,
+            resource_name=tenant.platform_name,
+            description=f'创建租户 {tenant.platform_name}',
+            detail={
                 "platform_name": tenant.platform_name,
                 "platform_code": tenant.platform_code,
                 "username": tenant.username,
                 "merchant_no": tenant.merchant_no
-            }
+            },
+            request_method='POST',
+            request_path=request.path,
+            request_id=getattr(g, 'request_id', None)
         )
 
         return success({
@@ -203,7 +199,6 @@ def update_tenant(tenant_id):
 
         data = request.json or {}
 
-        # 检查租户是否存在
         tenant = tenant_service.get_tenant(tenant_id)
         if not tenant:
             return error("tenant_not_found", 404)
@@ -217,12 +212,21 @@ def update_tenant(tenant_id):
 
         updated_tenant = tenant_service.update(tenant_id, data)
 
-        OperationLog.log(
-            g.admin_id,
-            "update_tenant",
-            "tenant",
-            tenant_id,
-            {k: v for k, v in data.items() if k in ["platform_name", "platform_code", "contact_name", "username", "status"]}
+        # 使用 LogService 记录日志
+        LogService.log_operation(
+            operator=g.get('admin_username') or g.get('username') or 'system',
+            operator_type='admin',
+            operator_id=g.admin_id,
+            module='tenant',
+            action='update',
+            resource_type='tenant',
+            resource_id=tenant_id,
+            resource_name=tenant.platform_name,
+            description=f'更新租户 {tenant.platform_name}',
+            detail={k: v for k, v in data.items() if k in ["platform_name", "platform_code", "contact_name", "username", "status"]},
+            request_method='PUT',
+            request_path=request.path,
+            request_id=getattr(g, 'request_id', None)
         )
 
         return success({"success": True})
@@ -245,19 +249,26 @@ def reset_api_key(tenant_id):
     try:
         check_permission()
 
-        # 检查租户是否存在
         tenant = tenant_service.get_tenant(tenant_id)
         if not tenant:
             return error("tenant_not_found", 404)
 
         new_api_key = tenant_service.reset_api_key(tenant_id)
 
-        OperationLog.log(
-            g.admin_id,
-            "reset_api_key",
-            "tenant",
-            tenant_id,
-            {}
+        # 使用 LogService 记录日志
+        LogService.log_operation(
+            operator=g.get('admin_username') or g.get('username') or 'system',
+            operator_type='admin',
+            operator_id=g.admin_id,
+            module='tenant',
+            action='reset_api_key',
+            resource_type='tenant',
+            resource_id=tenant_id,
+            resource_name=tenant.platform_name,
+            description=f'重置租户 {tenant.platform_name} API密钥',
+            request_method='POST',
+            request_path=request.path,
+            request_id=getattr(g, 'request_id', None)
         )
 
         return success({
@@ -287,19 +298,26 @@ def reset_password(tenant_id):
         if len(new_password) < 6:
             return error("password must be at least 6 characters", 400)
 
-        # 检查租户是否存在
         tenant = tenant_service.get_tenant(tenant_id)
         if not tenant:
             return error("tenant_not_found", 404)
 
         tenant_service.update_password(tenant_id, new_password)
 
-        OperationLog.log(
-            g.admin_id,
-            "reset_password",
-            "tenant",
-            tenant_id,
-            {}
+        # 使用 LogService 记录日志
+        LogService.log_operation(
+            operator=g.get('admin_username') or g.get('username') or 'system',
+            operator_type='admin',
+            operator_id=g.admin_id,
+            module='tenant',
+            action='reset_password',
+            resource_type='tenant',
+            resource_id=tenant_id,
+            resource_name=tenant.platform_name,
+            description=f'重置租户 {tenant.platform_name} 密码',
+            request_method='POST',
+            request_path=request.path,
+            request_id=getattr(g, 'request_id', None)
         )
 
         return success({"success": True})
@@ -319,19 +337,26 @@ def freeze_tenant(tenant_id):
     try:
         check_permission()
 
-        # 检查租户是否存在
         tenant = tenant_service.get_tenant(tenant_id)
         if not tenant:
             return error("tenant_not_found", 404)
 
         tenant_service.freeze(tenant_id)
 
-        OperationLog.log(
-            g.admin_id,
-            "freeze_tenant",
-            "tenant",
-            tenant_id,
-            {}
+        # 使用 LogService 记录日志
+        LogService.log_operation(
+            operator=g.get('admin_username') or g.get('username') or 'system',
+            operator_type='admin',
+            operator_id=g.admin_id,
+            module='tenant',
+            action='freeze',
+            resource_type='tenant',
+            resource_id=tenant_id,
+            resource_name=tenant.platform_name,
+            description=f'冻结租户 {tenant.platform_name}',
+            request_method='POST',
+            request_path=request.path,
+            request_id=getattr(g, 'request_id', None)
         )
 
         return success({"success": True})
@@ -351,19 +376,26 @@ def unfreeze_tenant(tenant_id):
     try:
         check_permission()
 
-        # 检查租户是否存在
         tenant = tenant_service.get_tenant(tenant_id)
         if not tenant:
             return error("tenant_not_found", 404)
 
         tenant_service.unfreeze(tenant_id)
 
-        OperationLog.log(
-            g.admin_id,
-            "unfreeze_tenant",
-            "tenant",
-            tenant_id,
-            {}
+        # 使用 LogService 记录日志
+        LogService.log_operation(
+            operator=g.get('admin_username') or g.get('username') or 'system',
+            operator_type='admin',
+            operator_id=g.admin_id,
+            module='tenant',
+            action='unfreeze',
+            resource_type='tenant',
+            resource_id=tenant_id,
+            resource_name=tenant.platform_name,
+            description=f'解冻租户 {tenant.platform_name}',
+            request_method='POST',
+            request_path=request.path,
+            request_id=getattr(g, 'request_id', None)
         )
 
         return success({"success": True})
@@ -383,19 +415,26 @@ def reset_secret(tenant_id):
     try:
         check_permission()
 
-        # 检查租户是否存在
         tenant = tenant_service.get_tenant(tenant_id)
         if not tenant:
             return error("tenant_not_found", 404)
 
         new_secret = tenant_service.reset_secret(tenant_id)
 
-        OperationLog.log(
-            g.admin_id,
-            "reset_secret",
-            "tenant",
-            tenant_id,
-            {}
+        # 使用 LogService 记录日志
+        LogService.log_operation(
+            operator=g.get('admin_username') or g.get('username') or 'system',
+            operator_type='admin',
+            operator_id=g.admin_id,
+            module='tenant',
+            action='reset_secret',
+            resource_type='tenant',
+            resource_id=tenant_id,
+            resource_name=tenant.platform_name,
+            description=f'重置租户 {tenant.platform_name} App Secret',
+            request_method='POST',
+            request_path=request.path,
+            request_id=getattr(g, 'request_id', None)
         )
 
         return success({
@@ -417,19 +456,26 @@ def delete_tenant(tenant_id):
     try:
         check_permission()
 
-        # 检查租户是否存在
         tenant = tenant_service.get_tenant(tenant_id)
         if not tenant:
             return error("tenant_not_found", 404)
 
         tenant_service.delete(tenant_id)
 
-        OperationLog.log(
-            g.admin_id,
-            "delete_tenant",
-            "tenant",
-            tenant_id,
-            {}
+        # 使用 LogService 记录日志
+        LogService.log_operation(
+            operator=g.get('admin_username') or g.get('username') or 'system',
+            operator_type='admin',
+            operator_id=g.admin_id,
+            module='tenant',
+            action='delete',
+            resource_type='tenant',
+            resource_id=tenant_id,
+            resource_name=tenant.platform_name,
+            description=f'删除租户 {tenant.platform_name}',
+            request_method='DELETE',
+            request_path=request.path,
+            request_id=getattr(g, 'request_id', None)
         )
 
         return success({"success": True})
@@ -447,13 +493,11 @@ def delete_tenant(tenant_id):
 @require_admin
 def tenant_stats(tenant_id):
     try:
-        # 检查租户是否存在
         tenant = tenant_service.get_tenant(tenant_id)
         if not tenant:
             return error("tenant_not_found", 404)
 
-        stats = stats_service.get_tenant_stats(tenant_id)
-
+        stats = stats_service.tenant_stats(tenant_id)
         return success(stats)
 
     except Exception as e:
@@ -488,7 +532,6 @@ def batch_freeze():
 
         if not ids:
             return error("tenant_ids is required", 400)
-
         if len(ids) > 100:
             return error("too many tenant_ids, max 100", 400)
 
@@ -497,8 +540,29 @@ def batch_freeze():
 
         for tenant_id in ids:
             try:
-                tenant_service.freeze(tenant_id)
-                success_count += 1
+                tenant = tenant_service.get_tenant(tenant_id)
+                if tenant:
+                    tenant_service.freeze(tenant_id)
+                    
+                    # 记录每个成功冻结的操作日志
+                    LogService.log_operation(
+                        operator=g.get('admin_username') or g.get('username') or 'system',
+                        operator_type='admin',
+                        operator_id=g.admin_id,
+                        module='tenant',
+                        action='freeze',
+                        resource_type='tenant',
+                        resource_id=tenant_id,
+                        resource_name=tenant.platform_name if tenant else str(tenant_id),
+                        description=f'批量冻结租户 {tenant_id}',
+                        request_method='POST',
+                        request_path=request.path,
+                        request_id=getattr(g, 'request_id', None)
+                    )
+                    
+                    success_count += 1
+                else:
+                    failed_ids.append(tenant_id)
             except Exception as e:
                 failed_ids.append(tenant_id)
                 current_app.logger.error(f"批量冻结租户 {tenant_id} 失败: {str(e)}")
@@ -526,7 +590,6 @@ def batch_unfreeze():
 
         if not ids:
             return error("tenant_ids is required", 400)
-
         if len(ids) > 100:
             return error("too many tenant_ids, max 100", 400)
 
@@ -535,8 +598,28 @@ def batch_unfreeze():
 
         for tenant_id in ids:
             try:
-                tenant_service.unfreeze(tenant_id)
-                success_count += 1
+                tenant = tenant_service.get_tenant(tenant_id)
+                if tenant:
+                    tenant_service.unfreeze(tenant_id)
+                    
+                    LogService.log_operation(
+                        operator=g.get('admin_username') or g.get('username') or 'system',
+                        operator_type='admin',
+                        operator_id=g.admin_id,
+                        module='tenant',
+                        action='unfreeze',
+                        resource_type='tenant',
+                        resource_id=tenant_id,
+                        resource_name=tenant.platform_name if tenant else str(tenant_id),
+                        description=f'批量解冻租户 {tenant_id}',
+                        request_method='POST',
+                        request_path=request.path,
+                        request_id=getattr(g, 'request_id', None)
+                    )
+                    
+                    success_count += 1
+                else:
+                    failed_ids.append(tenant_id)
             except Exception as e:
                 failed_ids.append(tenant_id)
                 current_app.logger.error(f"批量解冻租户 {tenant_id} 失败: {str(e)}")
@@ -560,13 +643,12 @@ def batch_unfreeze():
 @require_admin
 def batch_delete():
     try:
-        check_permission()  # 删除操作需要权限检查
+        check_permission()
 
         ids = request.json.get("tenant_ids", [])
 
         if not ids:
             return error("tenant_ids is required", 400)
-
         if len(ids) > 100:
             return error("too many tenant_ids, max 100", 400)
 
@@ -575,8 +657,28 @@ def batch_delete():
 
         for tenant_id in ids:
             try:
-                tenant_service.delete(tenant_id)
-                success_count += 1
+                tenant = tenant_service.get_tenant(tenant_id)
+                if tenant:
+                    tenant_service.delete(tenant_id)
+                    
+                    LogService.log_operation(
+                        operator=g.get('admin_username') or g.get('username') or 'system',
+                        operator_type='admin',
+                        operator_id=g.admin_id,
+                        module='tenant',
+                        action='delete',
+                        resource_type='tenant',
+                        resource_id=tenant_id,
+                        resource_name=tenant.platform_name if tenant else str(tenant_id),
+                        description=f'批量删除租户 {tenant_id}',
+                        request_method='POST',
+                        request_path=request.path,
+                        request_id=getattr(g, 'request_id', None)
+                    )
+                    
+                    success_count += 1
+                else:
+                    failed_ids.append(tenant_id)
             except Exception as e:
                 failed_ids.append(tenant_id)
                 current_app.logger.error(f"批量删除租户 {tenant_id} 失败: {str(e)}")

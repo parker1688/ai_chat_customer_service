@@ -1,6 +1,6 @@
 #接口测试
 
-TOKEN="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhZG1pbl9pZCI6NCwidXNlcm5hbWUiOiJhZG1pbiIsInJvbGUiOiJzdXBlcl9hZG1pbiIsImV4cCI6MTc3MzI3Mjk1NH0.nDLY96zLxU7bQki3klqg9SebgTS7eA5z63epYkPKyWI"
+TOKEN="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhZG1pbl9pZCI6MSwidXNlcm5hbWUiOiJhZG1pbiIsInJvbGUiOiJzdXBlcl9hZG1pbiIsImV4cCI6MTc3MzM0NjgxOX0.uUPRLjYRUCIYm9spUeDhKo_5_TDof8Ubgft5XsQl37s"
 BASE_URL="http://localhost:5000"
 LOG_FILE="api_test_$(date +%Y%m%d_%H%M%S).log"
 
