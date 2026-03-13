@@ -1,3 +1,6 @@
+import sys, os
+sys.path.insert(0, "/app")
+
 #!/usr/bin/env python
 """
 测试数据生成脚本 - 为所有表生成测试数据
@@ -15,8 +18,6 @@ from extensions import db
 from models import (
     Admin, Tenant, Agent, User, Conversation, Message,
     KnowledgeBase, Role, Permission, OperationLog, LoginLog,
-    SystemConfig, UserToken, Invoice, PricePlan, ApiCall,
-    LearningSample, LearningTask, QuickReply, WelcomeMessage
 )
 
 app = create_app()
