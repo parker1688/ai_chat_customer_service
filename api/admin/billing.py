@@ -2,6 +2,7 @@ from flask import Blueprint, request, g, current_app, send_file
 from flasgger import swag_from
 from middleware.auth import require_admin, require_auth  # 导入两种认证
 from services.billing_service import BillingService
+from extensions import db
 from models.tenant import Tenant
 from datetime import datetime, timedelta
 import os
@@ -14,7 +15,7 @@ def success(data=None):
     return {
         "code": 0,
         "message": "success",
-        "data": data or {}
+        "data": data if data is not None else {}
     }
 
 
@@ -30,24 +31,22 @@ def error(message, code=400):
 # =====================================
 
 @bp.route("/plans", methods=["GET"])
-@require_auth  # 租户和管理员都可以查看套餐列表
-@swag_from({
-    "tags": ["Admin Billing"],
-    "summary": "获取所有套餐"
-})
+@require_admin
 def get_plans():
     """获取所有套餐 - 管理员和租户都可查看"""
     try:
         active_only = request.args.get("active_only", "true").lower() == "true"
         plans = billing_service.get_all_plans(active_only)
-        return success([p.to_dict() for p in plans])
+        # 确保返回数组
+        result = [p.to_dict() for p in plans] if plans else []
+        return success(result)
     except Exception as e:
         current_app.logger.error(f"获取套餐失败: {str(e)}")
-        return error("get_plans_failed", 500)
+        return success([])
 
 
 @bp.route("/plans/<int:plan_id>", methods=["GET"])
-@require_auth  # 租户和管理员都可以查看套餐详情
+@require_admin  # 只有管理员可以查看套餐详情
 @swag_from({
     "tags": ["Admin Billing"],
     "summary": "获取套餐详情"
@@ -138,7 +137,7 @@ def get_tenant_subscription(tenant_id):
         subscription = billing_service.get_tenant_subscription(tenant_id)
         if not subscription:
             # 如果没有订阅，返回默认信息
-            tenant = Tenant.query.get(tenant_id)
+            tenant = db.session.get(Tenant, tenant_id)
             if not tenant:
                 return error("tenant_not_found", 404)
             return success({

@@ -8,7 +8,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
 
-from sqlalchemy import func, and_, or_
+from sqlalchemy import func, and_, or_, case
 from flask import current_app
 
 from extensions import db
@@ -38,9 +38,15 @@ class SampleCollector:
         :return: LearningSample对象
         """
         try:
-            conv = Conversation.query.get(conversation_id)
+            conv = db.session.get(Conversation, conversation_id)
             if not conv or conv.tenant_id != self.tenant_id:
                 self.logger.warning(f"Conversation {conversation_id} not found or tenant mismatch")
+                return None
+
+            answer = LearningSample._resolve_conversation_answer(conv)
+            source = LearningSample._resolve_conversation_source(conv)
+            if not conv.question or not answer:
+                self.logger.debug(f"Conversation {conversation_id} missing question or answer")
                 return None
 
             # 没有评分则不采集
@@ -53,7 +59,7 @@ class SampleCollector:
             existing = LearningSample.query.filter_by(
                 tenant_id=self.tenant_id,
                 question_hash=question_hash,
-                source=conv.source or 'ai'
+                source=source
             ).first()
 
             if existing and not force:
@@ -66,8 +72,8 @@ class SampleCollector:
                 conversation_id=conv.id,
                 question=conv.question,
                 question_hash=question_hash,
-                answer=conv.response,
-                source=conv.source or 'ai',
+                answer=answer,
+                source=source,
                 intent=conv.intent_type,
                 intent_confidence=conv.intent_confidence,
                 user_rating=conv.user_rating,
@@ -114,14 +120,14 @@ class SampleCollector:
         :param min_rating: 最低评分（None表示不限制）
         :param max_rating: 最高评分（默认4.0，只采集低分）
         :param days_back: 回溯天数
-        :return: LearningSample列表
+        :return: LearningSample列表（优先返回退回重做样本）
         """
         try:
             start_date = datetime.utcnow() - timedelta(days=days_back)
 
             query = LearningSample.query.filter(
                 LearningSample.tenant_id == self.tenant_id,
-                LearningSample.status == 'pending',
+                LearningSample.status.in_(['pending', 'rework']),
                 LearningSample.created_at >= start_date
             )
 
@@ -133,11 +139,12 @@ class SampleCollector:
 
             # 优先处理低分样本
             samples = query.order_by(
+                case((LearningSample.status == 'rework', 0), else_=1),
                 LearningSample.user_rating.asc(),
                 LearningSample.created_at.asc()
             ).limit(limit).all()
 
-            self.logger.info(f"Collected {len(samples)} pending samples")
+            self.logger.info(f"Collected {len(samples)} pending/rework samples")
             return samples
 
         except Exception as e:

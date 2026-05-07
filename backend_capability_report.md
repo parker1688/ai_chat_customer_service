@@ -1,0 +1,754 @@
+# Backend Capability Report
+
+## API Routes
+
+- GET      admin_admins.list_admins                 /api/admin/admins
+- GET      admin_agents.list_agents                 /api/admin/agents
+- POST     admin_agents.create_agent                /api/admin/agents
+- GET      admin_agents.get_agent                   /api/admin/agents/<int:agent_id>
+- PUT      admin_agents.update_agent                /api/admin/agents/<int:agent_id>
+- DELETE   admin_agents.delete_agent                /api/admin/agents/<int:agent_id>
+- PATCH    admin_agents.update_agent_status         /api/admin/agents/<int:agent_id>/status
+- POST     admin_agents.batch_delete                /api/admin/agents/batch/delete
+- GET      admin_agents.list_tenants                /api/admin/agents/tenants
+- GET      admin_ai_config.get_ai_config            /api/admin/ai/config
+- PUT      admin_ai_config.update_ai_config         /api/admin/ai/config
+- GET      admin_ai_config.get_models               /api/admin/ai/models
+- POST     admin_ai_config.add_model                /api/admin/ai/models
+- PUT      admin_ai_config.update_model             /api/admin/ai/models/<int:model_id>
+- DELETE   admin_ai_config.delete_model             /api/admin/ai/models/<int:model_id>
+- POST     admin_ai_config.set_default_model        /api/admin/ai/models/<int:model_id>/set-default
+- GET      admin_billing.get_invoices               /api/admin/billing/invoices
+- GET      admin_billing.get_invoice                /api/admin/billing/invoices/<int:invoice_id>
+- GET      admin_billing.download_invoice           /api/admin/billing/invoices/<int:invoice_id>/download
+- POST     admin_billing.pay_invoice                /api/admin/billing/invoices/<int:invoice_id>/pay
+- GET      admin_billing.get_plans                  /api/admin/billing/plans
+- POST     admin_billing.create_plan                /api/admin/billing/plans
+- GET      admin_billing.get_plan                   /api/admin/billing/plans/<int:plan_id>
+- PUT      admin_billing.update_plan                /api/admin/billing/plans/<int:plan_id>
+- DELETE   admin_billing.delete_plan                /api/admin/billing/plans/<int:plan_id>
+- GET      admin_billing.get_billing_stats          /api/admin/billing/stats
+- GET      admin_billing.get_tenant_subscription    /api/admin/billing/tenant/<int:tenant_id>/subscription
+- POST     admin_billing.create_subscription        /api/admin/billing/tenant/<int:tenant_id>/subscription
+- POST     admin_billing.cancel_subscription        /api/admin/billing/tenant/<int:tenant_id>/subscription/cancel
+- POST     admin_billing.renew_subscription         /api/admin/billing/tenant/<int:tenant_id>/subscription/renew
+- GET      admin_billing.get_usage                  /api/admin/billing/usage
+- GET      admin_knowledge.list_knowledge           /api/admin/knowledge
+- POST     admin_knowledge.create_knowledge         /api/admin/knowledge
+- GET      admin_knowledge.get_knowledge            /api/admin/knowledge/<int:knowledge_id>
+- PUT      admin_knowledge.update_knowledge         /api/admin/knowledge/<int:knowledge_id>
+- DELETE   admin_knowledge.delete_knowledge         /api/admin/knowledge/<int:knowledge_id>
+- POST     admin_knowledge.audit_knowledge          /api/admin/knowledge/<int:knowledge_id>/audit
+- GET      admin_knowledge.get_knowledge_history    /api/admin/knowledge/<int:knowledge_id>/history
+- GET      admin_knowledge.get_knowledge_stats      /api/admin/knowledge/<int:knowledge_id>/stats
+- GET      admin_knowledge.get_categories           /api/admin/knowledge/categories
+- POST     admin_knowledge.create_category          /api/admin/knowledge/categories
+- PUT      admin_knowledge.update_category          /api/admin/knowledge/categories/<string:category_value>
+- DELETE   admin_knowledge.delete_category          /api/admin/knowledge/categories/<string:category_value>
+- POST     admin_knowledge.move_categories          /api/admin/knowledge/categories/move
+- GET      admin_knowledge.get_category_stats       /api/admin/knowledge/categories/stats
+- GET      admin_knowledge.get_category_tree        /api/admin/knowledge/categories/tree
+- POST     admin_knowledge.import_knowledge         /api/admin/knowledge/import
+- GET      admin_knowledge.download_template        /api/admin/knowledge/import/template
+- GET,POST admin_knowledge.search_knowledge         /api/admin/knowledge/search
+- GET      admin_knowledge.get_knowledge_stats_overall /api/admin/knowledge/stats
+- GET      admin_knowledge.get_knowledge_distribution /api/admin/knowledge/stats/distribution
+- GET      admin_knowledge.export_knowledge_report  /api/admin/knowledge/stats/export
+- GET      admin_knowledge.get_hot_keywords         /api/admin/knowledge/stats/hot-keywords
+- GET      admin_knowledge.get_knowledge_impact     /api/admin/knowledge/stats/impact
+- GET      admin_knowledge.get_knowledge_quality    /api/admin/knowledge/stats/quality
+- GET      admin_knowledge.get_knowledge_ranking    /api/admin/knowledge/stats/ranking
+- GET      admin_knowledge.get_knowledge_trend      /api/admin/knowledge/stats/trend
+- GET      admin_knowledge.get_knowledge_usage_stats /api/admin/knowledge/stats/usage
+- POST     admin_learning.apply_optimization        /api/admin/learning/apply/<int:sample_id>
+- GET      admin_learning.get_optimizations         /api/admin/learning/optimizations
+- POST     admin_learning.pause_learning            /api/admin/learning/pause
+- POST     admin_learning.reject_optimization       /api/admin/learning/reject/<int:sample_id>
+- GET      admin_learning.get_learning_report       /api/admin/learning/report
+- POST     admin_learning.resume_learning           /api/admin/learning/resume
+- GET      admin_learning.get_samples               /api/admin/learning/samples
+- GET      admin_learning.get_learning_settings     /api/admin/learning/settings
+- PUT      admin_learning.update_learning_settings  /api/admin/learning/settings
+- GET      admin_learning.get_learning_status       /api/admin/learning/status
+- POST     admin_learning.trigger_learning          /api/admin/learning/trigger
+- POST     admin_logout.logout                      /api/admin/logout/logout
+- POST     admin_logout.logout_all                  /api/admin/logout/logout/all
+- GET      admin_logs.get_actions                   /api/admin/logs/actions
+- POST     admin_logs.export_all_logs               /api/admin/logs/export/all
+- GET      admin_logs.get_login_logs                /api/admin/logs/login
+- POST     admin_logs.clean_login_logs              /api/admin/logs/login/clean
+- GET      admin_logs.export_login_logs             /api/admin/logs/login/export
+- GET      admin_logs.get_login_stats               /api/admin/logs/login/stats
+- GET      admin_logs.get_modules                   /api/admin/logs/modules
+- GET      admin_logs.get_operation_logs            /api/admin/logs/operation
+- GET      admin_logs.export_operation_logs         /api/admin/logs/operation/export
+- GET      admin_logs.get_operation_stats           /api/admin/logs/operation/stats
+- GET      admin_logs.operation_trend               /api/admin/logs/operation/trend
+- GET      admin_me.get_current_admin               /api/admin/me/me
+- PUT      admin_me.update_current_admin            /api/admin/me/me
+- POST     admin_me.change_password                 /api/admin/me/me/change-password
+- GET      admin_me.get_my_permissions              /api/admin/me/permissions
+- GET      permissions.list_permissions             /api/admin/permissions
+- POST     permissions.create_permission            /api/admin/permissions
+- PUT      permissions.update_permission            /api/admin/permissions/<int:pid>
+- DELETE   permissions.delete_permission            /api/admin/permissions/<int:pid>
+- GET      roles.list_roles                         /api/admin/roles
+- POST     roles.create_role                        /api/admin/roles
+- PUT      roles.update_role                        /api/admin/roles/<int:id>
+- DELETE   roles.delete_role                        /api/admin/roles/<int:id>
+- GET      roles.get_role_permissions               /api/admin/roles/<int:id>/permissions
+- PUT      roles.update_role_permissions            /api/admin/roles/<int:id>/permissions
+- GET      admin_stats.get_conversation_analysis    /api/admin/stats/conversation-analysis
+- GET      admin_stats.export_stats                 /api/admin/stats/export
+- GET      admin_stats.get_hot_keywords             /api/admin/stats/hot-keywords
+- GET      admin_stats.get_message_analysis         /api/admin/stats/message-analysis
+- GET      admin_stats.get_overview                 /api/admin/stats/overview
+- GET      admin_stats.get_performance              /api/admin/stats/performance
+- GET      admin_stats.get_quality_analysis         /api/admin/stats/quality
+- GET      admin_stats.get_realtime_stats           /api/admin/stats/realtime
+- GET      admin_stats.get_user_retention           /api/admin/stats/retention
+- GET      admin_stats.get_tenant_ranking           /api/admin/stats/tenant-ranking
+- GET      admin_stats.get_trend                    /api/admin/stats/trend
+- GET      admin_stats.get_user_analysis            /api/admin/stats/user-analysis
+- GET      admin_system.get_config                  /api/admin/system/config/<string:key>
+- PUT      admin_system.update_config               /api/admin/system/config/<string:key>
+- POST     admin_system.reset_config                /api/admin/system/config/<string:key>/reset
+- POST     admin_system.init_config                 /api/admin/system/config/init
+- GET      admin_system.get_configs                 /api/admin/system/configs
+- PUT      admin_system.batch_update_configs        /api/admin/system/configs/batch
+- GET      admin_system.get_system_status           /api/admin/system/status
+- GET      admin_tenants.list_tenants               /api/admin/tenants
+- POST     admin_tenants.create_tenant              /api/admin/tenants
+- GET      admin_tenants.tenant_detail              /api/admin/tenants/<int:tenant_id>
+- PUT      admin_tenants.update_tenant              /api/admin/tenants/<int:tenant_id>
+- DELETE   admin_tenants.delete_tenant              /api/admin/tenants/<int:tenant_id>
+- POST     admin_tenants.freeze_tenant              /api/admin/tenants/<int:tenant_id>/freeze
+- POST     admin_tenants.reset_api_key              /api/admin/tenants/<int:tenant_id>/reset-api-key
+- POST     admin_tenants.reset_password             /api/admin/tenants/<int:tenant_id>/reset-password
+- POST     admin_tenants.reset_secret               /api/admin/tenants/<int:tenant_id>/reset-secret
+- GET      admin_tenants.tenant_stats               /api/admin/tenants/<int:tenant_id>/stats
+- POST     admin_tenants.unfreeze_tenant            /api/admin/tenants/<int:tenant_id>/unfreeze
+- POST     admin_tenants.batch_delete               /api/admin/tenants/batch/delete
+- POST     admin_tenants.batch_freeze               /api/admin/tenants/batch/freeze
+- POST     admin_tenants.batch_unfreeze             /api/admin/tenants/batch/unfreeze
+- GET      admin_tenants.export_tenants             /api/admin/tenants/export
+- POST     admin_tenants.import_tenants             /api/admin/tenants/import
+- GET      admin_tenants.download_template          /api/admin/tenants/import/template
+- GET      admin_tenants.get_roles                  /api/admin/tenants/roles
+- GET      admin_test.auth_test                     /api/admin/test/auth
+- GET      admin_test.ping                          /api/admin/test/ping
+- GET      admin_users.list_users                   /api/admin/users
+- GET      admin_users.get_user                     /api/admin/users/<int:user_id>
+- PUT      admin_users.update_user                  /api/admin/users/<int:user_id>
+- DELETE   admin_users.delete_user                  /api/admin/users/<int:user_id>
+- GET      admin_users.analyze_user_behavior        /api/admin/users/<int:user_id>/behavior
+- GET      admin_users.get_user_profile             /api/admin/users/<int:user_id>/profile
+- POST     admin_users.add_user_tag                 /api/admin/users/<int:user_id>/tags
+- DELETE   admin_users.remove_user_tag              /api/admin/users/<int:user_id>/tags/<tag>
+- POST     admin_users.batch_update_status          /api/admin/users/batch/status
+- POST     admin_users.batch_add_tags               /api/admin/users/batch/tags
+- GET      admin_users.debug_user                   /api/admin/users/debug/<int:user_id>
+- GET      admin_users.export_users                 /api/admin/users/export
+- POST     admin_users.login                        /api/admin/users/login
+- POST     admin_users.logout                       /api/admin/users/logout
+- GET      admin_users.search_users                 /api/admin/users/search
+- GET      admin_users.get_user_simple              /api/admin/users/simple/<int:user_id>
+- GET      admin_users.get_user_stats               /api/admin/users/stats
+- GET      admin_users.get_tags_stats               /api/admin/users/tags/stats
+- GET      admin_users.test                         /api/admin/users/test
+- POST     agent.agent_auth.change_password         /api/v1/agent/auth/change-password
+- GET      agent.agent_auth.get_info                /api/v1/agent/auth/info
+- POST     agent.agent_auth.login                   /api/v1/agent/auth/login
+- POST     agent.agent_auth.logout                  /api/v1/agent/auth/logout
+- GET      agent.agent_auth.verify_token            /api/v1/agent/auth/verify
+- GET      agent.agent_conversations.list_conversations /api/v1/agent/conversations
+- GET      agent.agent_conversations.get_messages   /api/v1/agent/conversations/<int:conversation_id>/messages
+- POST     agent.agent_conversations.send_message   /api/v1/agent/conversations/<int:conversation_id>/messages
+- POST     agent.agent_conversations.mark_as_read   /api/v1/agent/conversations/<int:conversation_id>/read
+- GET      agent.agent_stats.get_stats              /api/v1/agent/stats
+- GET      agent.agent_stats.get_daily_stats        /api/v1/agent/stats/daily
+- GET      agent.agent_status.check_status          /api/v1/agent/status/check
+- GET      agent.agent_status.get_tenant_available_agents /api/v1/agent/status/tenant/available
+- GET      agent.agent_status.get_tenant_agent_stats /api/v1/agent/status/tenant/stats
+- POST     agent.agent_status.update_status         /api/v1/agent/status/update
+- POST     user_auth_v1.batch_generate_chat_links   /api/v1/auth/user/batch-generate-links
+- POST     user_auth_v1.generate_chat_link          /api/v1/auth/user/generate-link
+- GET      user_auth_v1.get_user_info               /api/v1/auth/user/info
+- POST     user_auth_v1.login                       /api/v1/auth/user/login
+- POST     user_auth_v1.logout                      /api/v1/auth/user/logout
+- POST     user_auth_v1.refresh_api_key             /api/v1/auth/user/refresh-api-key
+- POST     user_auth_v1.refresh_token               /api/v1/auth/user/refresh-token
+- GET      user_auth_v1.verify_token                /api/v1/auth/user/verify
+- GET      user_chat_v1.get_history                 /api/v1/chat/history
+- POST     user_chat_v1.send_message                /api/v1/chat/send
+- POST     v1_auth.logout                           /api/v1/logout
+- POST     v1_auth.refresh                          /api/v1/refresh
+- GET      v1_stats.stats                           /api/v1/stats
+- GET      tenant_agents.list_agents                /api/v1/tenant/agents
+- POST     tenant_agents.create_agent               /api/v1/tenant/agents
+- GET      tenant_agents.get_agent                  /api/v1/tenant/agents/<int:agent_id>
+- PUT      tenant_agents.update_agent               /api/v1/tenant/agents/<int:agent_id>
+- DELETE   tenant_agents.delete_agent               /api/v1/tenant/agents/<int:agent_id>
+- PATCH    tenant_agents.update_agent_status        /api/v1/tenant/agents/<int:agent_id>/status
+- POST     tenant_agents.batch_delete               /api/v1/tenant/agents/batch/delete
+- POST     tenant.change_password                   /api/v1/tenant/auth/change-password
+- GET      tenant.get_info                          /api/v1/tenant/auth/info
+- POST     tenant.login                             /api/v1/tenant/auth/login
+- POST     tenant.refresh_token                     /api/v1/tenant/auth/refresh
+- POST     tenant.reset_api_key                     /api/v1/tenant/auth/reset-api-key
+- GET      tenant.verify_token                      /api/v1/tenant/auth/verify
+- GET      tenant_billing.get_invoices              /api/v1/tenant/billing/invoices
+- GET      tenant_billing.get_invoice               /api/v1/tenant/billing/invoices/<int:invoice_id>
+- POST     tenant_billing.pay_invoice               /api/v1/tenant/billing/invoices/<int:invoice_id>/pay
+- GET      tenant_billing.get_plans                 /api/v1/tenant/billing/plans
+- GET      tenant_billing.get_subscription          /api/v1/tenant/billing/subscription
+- POST     tenant_billing.create_subscription       /api/v1/tenant/billing/subscription
+- POST     tenant_billing.cancel_subscription       /api/v1/tenant/billing/subscription/cancel
+- GET      tenant_billing.get_usage                 /api/v1/tenant/billing/usage
+- GET      tenant_stats.get_conversation_analysis   /api/v1/tenant/conversation/analysis
+- GET      tenant.get_conversations                 /api/v1/tenant/conversations
+- GET      tenant.get_conversation                  /api/v1/tenant/conversations/<int:conversation_id>
+- GET      tenant.get_messages                      /api/v1/tenant/conversations/<int:conversation_id>/messages
+- POST     tenant.send_message                      /api/v1/tenant/conversations/<int:conversation_id>/messages
+- PUT      tenant.update_status                     /api/v1/tenant/conversations/<int:conversation_id>/status
+- GET      tenant_stats.get_message_analysis        /api/v1/tenant/message/analysis
+- GET      tenant_stats.get_performance             /api/v1/tenant/performance
+- GET      tenant.get_stats                         /api/v1/tenant/stats
+- GET      tenant_stats.get_stats                   /api/v1/tenant/stats
+- GET      tenant_stats.get_user_analysis           /api/v1/tenant/user/analysis
+- GET      tenant_users.list_users                  /api/v1/tenant/users
+- GET      tenant_users.get_user                    /api/v1/tenant/users/<int:user_id>
+- PUT      tenant_users.update_user                 /api/v1/tenant/users/<int:user_id>
+- POST     tenant_users.add_user_tag                /api/v1/tenant/users/<int:user_id>/tags
+- DELETE   tenant_users.remove_user_tag             /api/v1/tenant/users/<int:user_id>/tags/<tag>
+- GET      tenant_users.search_users                /api/v1/tenant/users/search
+- GET      tenant_users.get_user_stats              /api/v1/tenant/users/stats
+- GET      tenant_users.get_tags_stats              /api/v1/tenant/users/tags/stats
+- POST     v1_auth.token                            /api/v1/token
+- GET      chat.get_history                         /chat/history
+- GET      chat.ping                                /chat/ping
+- GET      debug_routes                             /debug/routes
+- GET      debug_system                             /debug/system
+- GET      health                                   /health
+- GET      metrics                                  /metrics
+- GET      static                                   /static/<path:filename>
+
+## Service Methods
+
+- services/learning_service.py :: __init__
+- services/learning_service.py :: collect_sample
+- services/learning_service.py :: batch_collect_samples
+- services/learning_service.py :: rate_sample
+- services/learning_service.py :: mark_sample_issues
+- services/learning_service.py :: approve_sample
+- services/learning_service.py :: reject_sample
+- services/learning_service.py :: batch_approve_samples
+- services/learning_service.py :: batch_reject_samples
+- services/learning_service.py :: get_pending_samples
+- services/learning_service.py :: run_learning
+- services/learning_service.py :: trigger_learning_async
+- services/learning_service.py :: get_learning_status
+- services/learning_service.py :: get_learning_report
+- services/learning_service.py :: get_realtime_metrics
+- services/learning_service.py :: get_tenant_settings
+- services/learning_service.py :: update_tenant_settings
+- services/agent_dispatcher.py :: dispatch
+- services/chat_service.py :: __init__
+- services/chat_service.py :: update_conversation_activity
+- services/chat_service.py :: save_message
+- services/chat_service.py :: get_history
+- services/chat_service.py :: get_recent_history
+- services/chat_service.py :: _get_circuit_breaker
+- services/chat_service.py :: _get_fallback_handler
+- services/chat_service.py :: _call_ai_with_protection
+- services/chat_service.py :: _trigger_learning
+- services/chat_service.py :: get_circuit_breaker_status
+- services/chat_service.py :: reset_circuit_breaker
+- services/chat_service.py :: chat
+- services/chat_service.py :: process
+- services/chat_service.py :: personalize
+- services/chat_service.py :: generate_suggestions
+- services/chat_service.py :: save_conversation
+- services/chat_service.py :: get_cache_key
+- services/chat_service.py :: generate_session_id
+- services/chat_service.py :: save_feedback
+- services/chat_service.py :: get_history_old
+- services/chat_service.py :: get_session_summary
+- services/chat_service.py :: health_check
+- services/system_service.py :: __init__
+- services/system_service.py :: get_all_configs
+- services/system_service.py :: get_config
+- services/system_service.py :: get_configs_by_category
+- services/system_service.py :: update_config
+- services/system_service.py :: batch_update_configs
+- services/system_service.py :: reset_config
+- services/system_service.py :: get_default_configs
+- services/system_service.py :: init_default_configs
+- services/system_service.py :: _get_description
+- services/system_service.py :: get_login_logs
+- services/system_service.py :: get_login_stats
+- services/system_service.py :: get_operation_logs
+- services/system_service.py :: get_operation_modules
+- services/system_service.py :: get_operation_actions
+- services/system_service.py :: cleanup_old_logs
+- services/system_service.py :: get_system_status
+- services/user_auth_service.py :: get_or_create_user
+- services/user_auth_service.py :: verify_api_key
+- services/user_auth_service.py :: verify_token
+- services/user_auth_service.py :: create_conversation_token
+- services/user_auth_service.py :: cleanup_expired_tokens
+- services/rag_service.py :: cosine_similarity
+- services/rag_service.py :: embed
+- services/rag_service.py :: __init__
+- services/rag_service.py :: add
+- services/rag_service.py :: search
+- services/rag_service.py :: __init__
+- services/rag_service.py :: _load_default_docs
+- services/rag_service.py :: add_document
+- services/rag_service.py :: search
+- services/rag_service.py :: query
+- services/ai_router.py :: exact_match
+- services/ai_router.py :: keyword_match
+- services/ai_router.py :: rag_search
+- services/ai_router.py :: build_prompt
+- services/ai_router.py :: need_human
+- services/ai_router.py :: chat
+- services/ai_router.py :: clear_conversation
+- services/ai_router.py :: get_conversation_summary
+- services/ai_router.py :: transfer_to_human
+- services/agent_service.py :: get_agents
+- services/agent_service.py :: get_agent
+- services/agent_service.py :: get_agent_by_username
+- services/agent_service.py :: create_agent
+- services/agent_service.py :: update_agent
+- services/agent_service.py :: delete_agent
+- services/agent_service.py :: update_status
+- services/agent_service.py :: verify_credentials
+- services/agent_service.py :: record_login
+- services/agent_service.py :: get_available_agents
+- services/agent_service.py :: select_agent_for_user
+- services/agent_service.py :: _select_by_load
+- services/agent_service.py :: _select_random
+- services/agent_service.py :: _select_by_time
+- services/agent_service.py :: _select_by_intent
+- services/agent_service.py :: get_default_agent
+- services/agent_service.py :: update_usage_stats
+- services/agent_service.py :: create_default_agents
+- services/embedding_service.py :: __new__
+- services/embedding_service.py :: embed
+- services/embedding_service.py :: batch_embed
+- services/embedding_service.py :: cosine_similarity
+- services/conversation_queue.py :: __init__
+- services/conversation_queue.py :: push
+- services/conversation_queue.py :: pop
+- services/conversation_queue.py :: size
+- services/knowledge_service.py :: __init__
+- services/knowledge_service.py :: get_knowledge_list
+- services/knowledge_service.py :: create_knowledge
+- services/knowledge_service.py :: update_knowledge
+- services/knowledge_service.py :: delete_knowledge
+- services/knowledge_service.py :: batch_create_knowledge
+- services/knowledge_service.py :: audit_knowledge
+- services/knowledge_service.py :: find_exact
+- services/knowledge_service.py :: match_by_keywords
+- services/knowledge_service.py :: search_knowledge
+- services/chat_admin_service.py :: __init__
+- services/chat_admin_service.py :: get_conversations
+- services/chat_admin_service.py :: get_conversation_detail
+- services/chat_admin_service.py :: get_conversation_messages
+- services/chat_admin_service.py :: update_conversation_status
+- services/chat_admin_service.py :: get_or_create_conversation
+- services/chat_admin_service.py :: _generate_session_id
+- services/chat_admin_service.py :: send_user_message
+- services/chat_admin_service.py :: send_agent_message
+- services/chat_admin_service.py :: send_ai_message
+- services/chat_admin_service.py :: process_ai_response
+- services/chat_admin_service.py :: save_feedback
+- services/chat_admin_service.py :: get_quick_replies
+- services/chat_admin_service.py :: get_user_quick_replies
+- services/chat_admin_service.py :: create_quick_reply
+- services/chat_admin_service.py :: update_quick_reply
+- services/chat_admin_service.py :: delete_quick_reply
+- services/chat_admin_service.py :: get_welcome_messages
+- services/chat_admin_service.py :: get_user_welcome_messages
+- services/chat_admin_service.py :: create_welcome_message
+- services/chat_admin_service.py :: update_welcome_message
+- services/chat_admin_service.py :: delete_welcome_message
+- services/chat_admin_service.py :: check_user_offline
+- services/chat_admin_service.py :: update_user_activity
+- services/tenant_service.py :: __init__
+- services/tenant_service.py :: verify_credentials
+- services/tenant_service.py :: verify_api_key
+- services/tenant_service.py :: check_quota
+- services/tenant_service.py :: consume_quota
+- services/tenant_service.py :: get_tenant
+- services/tenant_service.py :: get_by_username
+- services/tenant_service.py :: get_by_merchant_no
+- services/tenant_service.py :: create
+- services/tenant_service.py :: update
+- services/tenant_service.py :: reset_api_key
+- services/tenant_service.py :: update_password
+- services/tenant_service.py :: login
+- services/tenant_service.py :: freeze
+- services/tenant_service.py :: unfreeze
+- services/tenant_service.py :: delete
+- services/tenant_service.py :: reset_secret
+- services/tenant_service.py :: list
+- services/tenant_service.py :: get_all_roles
+- services/tenant_service.py :: get_tenant_roles
+- services/tenant_service.py :: get_near_limit_tenants
+- services/tenant_service.py :: generate_app_id
+- services/tenant_service.py :: generate_secret
+- services/tenant_service.py :: _log
+- services/llm_service.py :: __init__
+- services/llm_service.py :: _call_llm
+- services/llm_service.py :: chat
+- services/llm_service.py :: chat_with_history
+- services/llm_service.py :: chat_stream
+- services/llm_service.py :: chat_with_history_stream
+- services/log_service.py :: get_client_ip
+- services/log_service.py :: parse_user_agent
+- services/log_service.py :: log_login
+- services/log_service.py :: log_logout
+- services/log_service.py :: get_login_logs
+- services/log_service.py :: get_login_stats
+- services/log_service.py :: log_operation
+- services/log_service.py :: get_operation_logs
+- services/log_service.py :: get_operation_stats
+- services/log_service.py :: log_operation
+- services/log_service.py :: add_user
+- services/log_service.py :: decorator
+- services/log_service.py :: wrapper
+- services/log_service.py :: decorated_function
+- services/intent_service.py :: __init__
+- services/intent_service.py :: recognize
+- services/intent_service.py :: keyword_match
+- services/intent_service.py :: rule_match
+- services/intent_service.py :: doubao_match
+- services/intent_service.py :: quick_recognize
+- services/intent_service.py :: extract_entities
+- services/intent_service.py :: get_confidence
+- services/ai_config_service.py :: __init__
+- services/ai_config_service.py :: get_models
+- services/ai_config_service.py :: _get_default_models
+- services/ai_config_service.py :: save_models
+- services/billing_service.py :: __init__
+- services/billing_service.py :: get_all_plans
+- services/billing_service.py :: get_plan
+- services/billing_service.py :: create_plan
+- services/billing_service.py :: update_plan
+- services/billing_service.py :: delete_plan
+- services/billing_service.py :: get_tenant_subscription
+- services/billing_service.py :: create_subscription
+- services/billing_service.py :: cancel_subscription
+- services/billing_service.py :: renew_subscription
+- services/billing_service.py :: update_usage
+- services/billing_service.py :: get_tenant_usage
+- services/billing_service.py :: get_all_tenants_usage
+- services/billing_service.py :: generate_invoice_no
+- services/billing_service.py :: generate_invoice
+- services/billing_service.py :: get_tenant_invoices
+- services/billing_service.py :: get_all_tenants_invoices
+- services/billing_service.py :: get_invoice
+- services/billing_service.py :: pay_invoice
+- services/billing_service.py :: get_billing_stats
+- services/user_service.py :: __init__
+- services/user_service.py :: get_users
+- services/user_service.py :: get_user
+- services/user_service.py :: get_user_by_identifier
+- services/user_service.py :: update_user
+- services/user_service.py :: delete_user
+- services/user_service.py :: add_tag
+- services/user_service.py :: remove_tag
+- services/user_service.py :: get_tags_stats
+- services/user_service.py :: get_user_profile
+- services/user_service.py :: _calculate_avg_session_length
+- services/user_service.py :: get_user_stats
+- services/user_service.py :: analyze_user_behavior
+- services/user_service.py :: sync_tenant_users
+- services/user_service.py :: _create_user_from_sync
+- services/user_service.py :: _update_user_from_sync
+- services/stats_service.py :: __init__
+- services/stats_service.py :: system_stats
+- services/stats_service.py :: tenant_stats
+- services/stats_service.py :: today_stats
+- services/stats_service.py :: get_overview
+- services/stats_service.py :: get_trend
+- services/stats_service.py :: get_tenant_ranking
+- services/stats_service.py :: get_conversation_analysis
+- services/stats_service.py :: get_user_analysis
+- services/stats_service.py :: get_message_analysis
+- services/conversation_memory.py :: __init__
+- services/conversation_memory.py :: add
+- services/conversation_memory.py :: get
+
+## Models
+
+- plan.py
+- user.py
+- operation_log.py
+- tenant.py
+- knowledge_base.py
+- billing.py
+- subscription.py
+- permission.py
+- learning_task.py
+- conversation.py
+- message.py
+- learning_sample.py
+- role.py
+- admin.py
+- user_token.py
+- knowledge_history.py
+- agent.py
+- system_config.py
+- invoice.py
+
+## Service Usage in API
+
+- USED   __init__
+- UNUSED collect_sample
+- UNUSED batch_collect_samples
+- UNUSED rate_sample
+- UNUSED mark_sample_issues
+- UNUSED approve_sample
+- UNUSED reject_sample
+- UNUSED batch_approve_samples
+- UNUSED batch_reject_samples
+- UNUSED get_pending_samples
+- UNUSED run_learning
+- USED   trigger_learning_async
+- USED   get_learning_status
+- USED   get_learning_report
+- USED   get_realtime_metrics
+- USED   get_tenant_settings
+- USED   update_tenant_settings
+- UNUSED dispatch
+- USED   __init__
+- UNUSED update_conversation_activity
+- UNUSED save_message
+- USED   get_history
+- UNUSED get_recent_history
+- UNUSED _get_circuit_breaker
+- UNUSED _get_fallback_handler
+- UNUSED _call_ai_with_protection
+- UNUSED _trigger_learning
+- USED   get_circuit_breaker_status
+- USED   reset_circuit_breaker
+- USED   chat
+- UNUSED process
+- UNUSED personalize
+- UNUSED generate_suggestions
+- UNUSED save_conversation
+- UNUSED get_cache_key
+- UNUSED generate_session_id
+- UNUSED save_feedback
+- UNUSED get_history_old
+- UNUSED get_session_summary
+- UNUSED health_check
+- USED   __init__
+- UNUSED get_all_configs
+- USED   get_config
+- UNUSED get_configs_by_category
+- USED   update_config
+- USED   batch_update_configs
+- USED   reset_config
+- UNUSED get_default_configs
+- UNUSED init_default_configs
+- UNUSED _get_description
+- USED   get_login_logs
+- USED   get_login_stats
+- USED   get_operation_logs
+- UNUSED get_operation_modules
+- UNUSED get_operation_actions
+- UNUSED cleanup_old_logs
+- USED   get_system_status
+- USED   get_or_create_user
+- USED   verify_api_key
+- USED   verify_token
+- UNUSED create_conversation_token
+- UNUSED cleanup_expired_tokens
+- UNUSED cosine_similarity
+- UNUSED embed
+- USED   __init__
+- USED   add
+- USED   search
+- USED   __init__
+- UNUSED _load_default_docs
+- UNUSED add_document
+- USED   search
+- USED   query
+- UNUSED exact_match
+- UNUSED keyword_match
+- UNUSED rag_search
+- UNUSED build_prompt
+- USED   need_human
+- USED   chat
+- UNUSED clear_conversation
+- UNUSED get_conversation_summary
+- UNUSED transfer_to_human
+- USED   get_agents
+- USED   get_agent
+- USED   get_agent_by_username
+- USED   create_agent
+- USED   update_agent
+- USED   delete_agent
+- USED   update_status
+- USED   verify_credentials
+- UNUSED record_login
+- USED   get_available_agents
+- USED   select_agent_for_user
+- UNUSED _select_by_load
+- UNUSED _select_random
+- UNUSED _select_by_time
+- UNUSED _select_by_intent
+- UNUSED get_default_agent
+- UNUSED update_usage_stats
+- UNUSED create_default_agents
+- UNUSED __new__
+- UNUSED embed
+- UNUSED batch_embed
+- UNUSED cosine_similarity
+- USED   __init__
+- UNUSED push
+- USED   pop
+- UNUSED size
+- USED   __init__
+- USED   get_knowledge_list
+- USED   create_knowledge
+- USED   update_knowledge
+- USED   delete_knowledge
+- USED   batch_create_knowledge
+- USED   audit_knowledge
+- UNUSED find_exact
+- UNUSED match_by_keywords
+- USED   search_knowledge
+- USED   __init__
+- USED   get_conversations
+- USED   get_conversation_detail
+- USED   get_conversation_messages
+- USED   update_conversation_status
+- UNUSED get_or_create_conversation
+- UNUSED _generate_session_id
+- UNUSED send_user_message
+- USED   send_agent_message
+- UNUSED send_ai_message
+- UNUSED process_ai_response
+- UNUSED save_feedback
+- UNUSED get_quick_replies
+- UNUSED get_user_quick_replies
+- UNUSED create_quick_reply
+- UNUSED update_quick_reply
+- UNUSED delete_quick_reply
+- UNUSED get_welcome_messages
+- USED   get_user_welcome_messages
+- UNUSED create_welcome_message
+- UNUSED update_welcome_message
+- UNUSED delete_welcome_message
+- UNUSED check_user_offline
+- UNUSED update_user_activity
+- USED   __init__
+- USED   verify_credentials
+- USED   verify_api_key
+- UNUSED check_quota
+- UNUSED consume_quota
+- USED   get_tenant
+- UNUSED get_by_username
+- UNUSED get_by_merchant_no
+- USED   create
+- USED   update
+- USED   reset_api_key
+- USED   update_password
+- USED   login
+- USED   freeze
+- USED   unfreeze
+- USED   delete
+- USED   reset_secret
+- USED   list
+- USED   get_all_roles
+- UNUSED get_tenant_roles
+- UNUSED get_near_limit_tenants
+- UNUSED generate_app_id
+- UNUSED generate_secret
+- USED   _log
+- USED   __init__
+- UNUSED _call_llm
+- USED   chat
+- UNUSED chat_with_history
+- UNUSED chat_stream
+- UNUSED chat_with_history_stream
+- USED   get_client_ip
+- UNUSED parse_user_agent
+- USED   log_login
+- USED   log_logout
+- USED   get_login_logs
+- USED   get_login_stats
+- USED   log_operation
+- USED   get_operation_logs
+- USED   get_operation_stats
+- USED   log_operation
+- USED   add_user
+- UNUSED decorator
+- UNUSED wrapper
+- UNUSED decorated_function
+- USED   __init__
+- UNUSED recognize
+- UNUSED keyword_match
+- UNUSED rule_match
+- UNUSED doubao_match
+- UNUSED quick_recognize
+- UNUSED extract_entities
+- UNUSED get_confidence
+- USED   __init__
+- USED   get_models
+- UNUSED _get_default_models
+- UNUSED save_models
+- USED   __init__
+- USED   get_all_plans
+- USED   get_plan
+- USED   create_plan
+- USED   update_plan
+- USED   delete_plan
+- USED   get_tenant_subscription
+- USED   create_subscription
+- USED   cancel_subscription
+- USED   renew_subscription
+- UNUSED update_usage
+- USED   get_tenant_usage
+- USED   get_all_tenants_usage
+- UNUSED generate_invoice_no
+- UNUSED generate_invoice
+- USED   get_tenant_invoices
+- USED   get_all_tenants_invoices
+- USED   get_invoice
+- USED   pay_invoice
+- USED   get_billing_stats
+- USED   __init__
+- USED   get_users
+- USED   get_user
+- UNUSED get_user_by_identifier
+- USED   update_user
+- USED   delete_user
+- USED   add_tag
+- USED   remove_tag
+- USED   get_tags_stats
+- USED   get_user_profile
+- UNUSED _calculate_avg_session_length
+- USED   get_user_stats
+- USED   analyze_user_behavior
+- UNUSED sync_tenant_users
+- UNUSED _create_user_from_sync
+- UNUSED _update_user_from_sync
+- USED   __init__
+- UNUSED system_stats
+- USED   tenant_stats
+- UNUSED today_stats
+- USED   get_overview
+- USED   get_trend
+- USED   get_tenant_ranking
+- USED   get_conversation_analysis
+- USED   get_user_analysis
+- USED   get_message_analysis
+- USED   __init__
+- USED   add
+- USED   get

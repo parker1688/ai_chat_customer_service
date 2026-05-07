@@ -3,6 +3,15 @@ from extensions import db
 from werkzeug.security import generate_password_hash, check_password_hash
 import uuid
 
+
+class AgentStatus:
+    """客服状态常量"""
+    ONLINE = 1      # 在线
+    BUSY = 2        # 忙碌
+    OFFLINE = 3     # 离线
+    DISABLED = 4    # 禁用
+
+
 class Agent(db.Model):
     """
     客服账号表
@@ -26,13 +35,13 @@ class Agent(db.Model):
     tenant = db.relationship("Tenant", backref=db.backref("agents", lazy="dynamic"))
     
     # 状态: 1=在线, 2=忙碌, 3=离线, 4=禁用
-    status = db.Column(db.Integer, default=3)
+    status = db.Column(db.Integer, default=AgentStatus.OFFLINE)
     
     # 登录白名单（IP限制）
     ip_whitelist = db.Column(db.Text)  # 多个IP用逗号分隔
     
     # 客服配置
-    avatar = db.Column(db.String(255))  # 头像
+    avatar = db.Column(db.Text)  # 头像（支持 base64 / URL）
     welcome_message = db.Column(db.String(200), default="您好，我是客服助手，有什么可以帮您的吗？")
     max_concurrent = db.Column(db.Integer, default=10)  # 最大同时接待数
     current_concurrent = db.Column(db.Integer, default=0)  # 当前接待数
@@ -95,10 +104,10 @@ class Agent(db.Model):
     def get_status_text(self):
         """获取状态文本"""
         status_map = {
-            1: '在线',
-            2: '忙碌',
-            3: '离线',
-            4: '禁用'
+            AgentStatus.ONLINE: '在线',
+            AgentStatus.BUSY: '忙碌',
+            AgentStatus.OFFLINE: '离线',
+            AgentStatus.DISABLED: '禁用'
         }
         return status_map.get(self.status, '未知')
     
@@ -138,7 +147,7 @@ class Agent(db.Model):
         """获取租户所有启用客服"""
         return cls.query.filter_by(
             tenant_id=tenant_id,
-            status=1
+            status=AgentStatus.ONLINE
         ).all()
 
     @classmethod
@@ -146,7 +155,7 @@ class Agent(db.Model):
         """按优先级排序客服"""
         return cls.query.filter_by(
             tenant_id=tenant_id,
-            status=1
+            status=AgentStatus.ONLINE
         ).order_by(cls.priority.desc()).all()
 
     @classmethod
@@ -157,7 +166,7 @@ class Agent(db.Model):
 
         return cls.query.filter(
             cls.tenant_id == tenant_id,
-            cls.status == 1,
+            cls.status == AgentStatus.ONLINE,
             cls.active_time_start <= current_time,
             cls.active_time_end >= current_time
         ).order_by(cls.priority.desc()).all()
@@ -167,7 +176,7 @@ class Agent(db.Model):
         """随机客服"""
         return cls.query.filter_by(
             tenant_id=tenant_id,
-            status=1
+            status=AgentStatus.ONLINE
         ).order_by(db.func.random()).first()
 
     def record_usage(self):

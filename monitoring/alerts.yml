@@ -1,0 +1,91 @@
+groups:
+  - name: api_sli
+    interval: 1m
+    rules:
+      # SLI-1: API 5xx 错误率超过 5%
+      - alert: HighApiErrorRate
+        expr: |
+          (
+            sum(rate(flask_http_request_total{status=~"5.."}[5m]))
+            /
+            sum(rate(flask_http_request_total[5m]))
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "API 5xx 错误率过高"
+          description: "过去 5 分钟 API 错误率 {{ $value | humanizePercentage }}，超过 5% 阈值（持续 2 分钟）"
+
+      # SLI-2: API P99 延迟超过 3s
+      - alert: HighApiLatencyP99
+        expr: |
+          histogram_quantile(0.99,
+            sum(rate(flask_http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 3
+        for: 3m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "API P99 延迟过高"
+          description: "API P99 响应时间 {{ printf \"%.2f\" $value }}s，超过 3s 阈值（持续 3 分钟）"
+
+  - name: rule_engine
+    interval: 1m
+    rules:
+      # SLI-3: 规则引擎 fallback 率超过 30%
+      - alert: HighRuleEngineFallbackRate
+        expr: |
+          (
+            sum(rate(ai_customer_rule_handler_fallback_total[10m]))
+            /
+            (sum(rate(ai_customer_rule_handler_hits_total[10m])) + 1)
+          ) > 0.30
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "规则引擎 fallback 率异常"
+          description: "过去 10 分钟规则引擎 fallback 率 {{ $value | humanizePercentage }}，超过 30% 阈值（持续 5 分钟）"
+
+      # SLI-4: 规则引擎处理耗时 P95 超过 2s
+      - alert: SlowRuleEngineHandler
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(ai_customer_rule_handler_duration_seconds_bucket[5m])) by (le, handler)
+          ) > 2
+        for: 3m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "规则引擎 handler 处理过慢"
+          description: "Handler {{ $labels.handler }} P95 耗时 {{ printf \"%.2f\" $value }}s，超过 2s 阈值"
+
+  - name: infrastructure
+    interval: 1m
+    rules:
+      # 实例宕机
+      - alert: InstanceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "服务实例不可达"
+          description: "实例 {{ $labels.instance }} (job={{ $labels.job }}) 已宕机超过 1 分钟"
+
+      # Redis 连接异常（若有 redis_exporter）
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "Redis 不可用"
+          description: "Redis 实例 {{ $labels.instance }} 不可达"

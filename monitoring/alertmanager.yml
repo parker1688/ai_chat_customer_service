@@ -1,1 +1,71 @@
-# Alertmanager config
+global:
+  resolve_timeout: 5m
+  # 通用 SMTP（填写实际值后启用）
+  # smtp_smarthost: 'smtp.example.com:587'
+  # smtp_from: 'alertmanager@example.com'
+  # smtp_auth_username: 'alertmanager@example.com'
+  # smtp_auth_password: 'your_smtp_password'
+
+# 告警分组模板
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+route:
+  # 默认分组等待
+  group_by: ['alertname', 'job', 'severity']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'default-webhook'
+
+  routes:
+    # critical 告警立即通知，repeat 间隔缩短
+    - match:
+        severity: critical
+      receiver: 'critical-webhook'
+      group_wait: 10s
+      repeat_interval: 1h
+      continue: false
+
+    # warning 告警走默认 webhook
+    - match:
+        severity: warning
+      receiver: 'default-webhook'
+      repeat_interval: 4h
+      continue: false
+
+    # ops 团队告警
+    - match:
+        team: ops
+      receiver: 'ops-webhook'
+      continue: true
+
+receivers:
+  - name: 'default-webhook'
+    webhook_configs:
+      - url: 'http://localhost:9999/webhook/alert'   # 替换为实际通知服务地址
+        send_resolved: true
+        http_config:
+          bearer_token: ''
+
+  - name: 'critical-webhook'
+    webhook_configs:
+      - url: 'http://localhost:9999/webhook/critical' # 替换为实际通知服务地址
+        send_resolved: true
+    # 若启用邮件通知，取消下面注释并填写收件人
+    # email_configs:
+    #   - to: 'oncall@example.com'
+    #     require_tls: true
+
+  - name: 'ops-webhook'
+    webhook_configs:
+      - url: 'http://localhost:9999/webhook/ops'
+        send_resolved: true
+
+inhibit_rules:
+  # critical 降级后，同 alertname 的 warning 告警静默
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'job']

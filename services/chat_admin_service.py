@@ -297,49 +297,48 @@ class ChatAdminService:
         return message.to_dict()
     
     def send_agent_message(self, conversation_id: int, agent_id: int,
-                          content: str, content_type: str = 'text') -> Optional[Dict]:
+                        content: str, content_type: str = 'text') -> Optional[Dict]:
         """
         客服发送消息 - 修复版
-        
+    
         Args:
             conversation_id: 会话ID
             agent_id: 客服ID
             content: 消息内容
             content_type: 内容类型
-            
+        
         Returns:
             消息对象
         """
         conversation = db.session.get(Conversation, conversation_id)
         if not conversation:
             return None
-        
+    
         # 从Agent表获取客服信息
         from models import Agent
         agent = db.session.get(Agent, agent_id)
-        
+    
         # 安全过滤
         if content_type == 'text':
             # 敏感词过滤（客服也要过滤）
             from utils.sensitive_words import sensitive_filter
             content = sensitive_filter.filter(content)
-        
-        # 获取客服名称 - 修复：Agent模型可能没有name字段，尝试多种可能
+    
+        # 获取客服名称
         agent_name = None
         if agent:
-            # 尝试不同的字段名
             agent_name = getattr(agent, 'nickname', None) or \
                         getattr(agent, 'username', None) or \
                         getattr(agent, 'name', None) or \
                         f'客服{agent_id}'
         else:
             agent_name = f'客服{agent_id}'
-        
+    
         # 获取客服头像
         agent_avatar = None
         if agent and hasattr(agent, 'avatar'):
             agent_avatar = agent.avatar
-        
+    
         # 创建消息
         message = Message(
             conversation_id=conversation_id,
@@ -352,57 +351,77 @@ class ChatAdminService:
             status='sent'
         )
         db.session.add(message)
-        
+    
         # 更新会话
         conversation.last_message = content
         conversation.last_message_time = datetime.utcnow()
         conversation.message_count += 1
-        
+    
         # 如果会话是pending状态，改为active
         if conversation.status == 'pending':
             conversation.status = 'active'
-        
+    
         db.session.commit()
-        
-        return message.to_dict()
+    
+        # 返回消息时添加 need_notify 字段
+        msg_dict = message.to_dict()
+        msg_dict['need_notify'] = True  # 客服消息需要播放提示音
+        msg_dict['direction'] = 'agent'
+        print(f"🔍 send_agent_message 成功: msg_id={message.id}, conv_id={conversation_id}")
+        return msg_dict
     
     def send_ai_message(self, conversation_id: int, content: str,
-                       content_type: str = 'text') -> Optional[Dict]:
+                    content_type: str = 'text') -> Optional[Dict]:
         """
         AI发送消息
-        
+    
         Args:
             conversation_id: 会话ID
             content: 消息内容
             content_type: 内容类型
-            
+        
         Returns:
             消息对象
         """
         conversation = db.session.get(Conversation, conversation_id)
         if not conversation:
             return None
-        
+    
+        # 获取会话关联客服头像
+        _ai_agent_avatar = None
+        _ai_agent_name = 'AI客服'
+        if conversation.agent_id:
+            from models.agent import Agent as _AgentModel
+            _ai_agent = db.session.get(_AgentModel, conversation.agent_id)
+            if _ai_agent:
+                _ai_agent_avatar = _ai_agent.avatar
+                _ai_agent_name = _ai_agent.nickname or _ai_agent.username or 'AI客服'
+
         # 创建消息
         message = Message(
             conversation_id=conversation_id,
             direction='agent',
             sender_id='ai',
-            sender_name='AI客服',
+            sender_name=_ai_agent_name,
+            sender_avatar=_ai_agent_avatar,
             content=content,
             content_type=content_type,
             status='sent'
         )
         db.session.add(message)
-        
+    
         # 更新会话
         conversation.last_message = content
         conversation.last_message_time = datetime.utcnow()
         conversation.message_count += 1
-        
+    
         db.session.commit()
-        
-        return message.to_dict()
+    
+        # 返回消息时添加 need_notify 字段
+        msg_dict = message.to_dict()
+        msg_dict['need_notify'] = True  # AI消息需要播放提示音
+        msg_dict['direction'] = 'agent'
+        return msg_dict
     
     def process_ai_response(self, conversation_id: int, user_message: str) -> Dict:
         """

@@ -5,6 +5,7 @@ from services.agent_service import AgentService
 from extensions import db
 from models.agent import Agent
 from models.tenant import Tenant
+from models.message import WelcomeMessage
 
 bp = Blueprint("admin_agents", __name__, url_prefix="/api/admin/agents")
 agent_service = AgentService()
@@ -14,7 +15,7 @@ def success(data=None):
     return {
         "code": 0,
         "message": "success",
-        "data": data or {}
+        "data": data if data is not None else {}
     }
 
 
@@ -23,6 +24,27 @@ def error(message, code=400):
         "code": code,
         "message": message
     }
+
+
+def _get_agent_personal_welcomes(tenant_id, agent_id):
+    """读取客服个人欢迎语列表（按排序）。"""
+    return WelcomeMessage.query.filter_by(
+        tenant_id=tenant_id,
+        agent_id=agent_id,
+        is_active=True
+    ).order_by(WelcomeMessage.sort_order.asc(), WelcomeMessage.id.asc()).all()
+
+
+def _pick_preferred_welcome(items):
+    """优先文本欢迎语，若无文本则回退首条。"""
+    if not items:
+        return None
+
+    for item in items:
+        if item.message_type == "text" and item.content:
+            return item
+
+    return items[0]
 
 
 # ===================================
@@ -79,14 +101,19 @@ def list_tenants():
     """
     try:
         tenants = Tenant.query.filter_by(status=1).order_by(Tenant.id.desc()).all()
-        return success([{
-            "id": t.id,
-            "platform_name": t.platform_name,
-            "platform_code": t.platform_code
-        } for t in tenants])
+        # 确保始终返回数组，即使 tenants 为 None
+        result = []
+        for t in tenants:
+            result.append({
+                "id": t.id,
+                "platform_name": t.platform_name,
+                "platform_code": t.platform_code
+            })
+        return success(result)
     except Exception as e:
         current_app.logger.error(f"获取租户列表失败: {str(e)}")
-        return error("get_tenants_failed", 500)
+        # 异常时也返回空数组，而不是 None
+        return success([])
 
 
 # ===================================
@@ -150,7 +177,29 @@ def get_agent(agent_id):
         if not agent:
             return error("agent_not_found", 404)
 
-        return success(agent.to_dict())
+        agent_data = agent.to_dict()
+
+        personal_welcomes = _get_agent_personal_welcomes(agent.tenant_id, agent.id)
+
+        # 返回完整欢迎语列表（文本/图片/URL）供前端展示。
+        agent_data["welcome_messages"] = [
+            {
+                "id": item.id,
+                "content": item.content,
+                "message_type": item.message_type,
+                "trigger_type": item.trigger_type,
+                "sort_order": item.sort_order,
+                "is_active": item.is_active,
+            }
+            for item in personal_welcomes
+        ]
+
+        # 兼容旧字段：详情展示仍给一个默认欢迎语文案。
+        personal_welcome = _pick_preferred_welcome(personal_welcomes)
+        if personal_welcome and personal_welcome.content:
+            agent_data["welcome_message"] = personal_welcome.content
+
+        return success(agent_data)
 
     except Exception as e:
         current_app.logger.error(f"获取客服详情失败: {str(e)}")

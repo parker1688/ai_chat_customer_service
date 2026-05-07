@@ -38,11 +38,11 @@ COPY . .
 # 创建必要目录
 RUN mkdir -p logs data
 
-EXPOSE 5000
+EXPOSE 5001
 
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
- CMD curl -f http://localhost:5000/health || exit 1
+ CMD curl -f http://localhost:5001/health || exit 1
 
 # 启动
-CMD ["gunicorn", "-c", "config/gunicorn.conf.py", "wsgi:app"]
+CMD ["gunicorn", "--config", "gunicorn.prod.py", "wsgi:app"]

@@ -8,14 +8,19 @@ class LLMService:
         """
         初始化 LLM 服务 - 使用 Doubao 模型
         """
+        # 优先使用 ARK_API_KEY（你的 .env 中配置的）
+        api_key = os.getenv("ARK_API_KEY") or os.getenv("DOUBAO_API_KEY")
+        
         self.client = OpenAI(
-            api_key=os.getenv("DOUBAO_API_KEY"),
+            api_key=api_key,
             base_url="https://ark.cn-beijing.volces.com/api/v3"
         )
 
-        self.model = "doubao-seed-2-0-lite-260215"
+        self.model = os.getenv("DOUBAO_CHAT_MODEL", "doubao-lite-32k")
 
-        print("✅ LLMService initialized with Doubao")
+        print(f"✅ LLMService initialized with Doubao")
+        print(f"   Model: {self.model}")
+        print(f"   API Key: {api_key[:10]}..." if api_key else "   API Key: NOT SET")
 
     # =====================================
     # 基础对话方法（无历史记录）
@@ -38,7 +43,8 @@ class LLMService:
                     {"role": "system", "content": "你是一个专业客服助手"},
                     {"role": "user", "content": prompt}
                 ],
-                temperature=0.3
+                temperature=0.3,
+                timeout=20
             )
 
             return resp.choices[0].message.content
@@ -81,7 +87,8 @@ class LLMService:
             resp = self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
-                temperature=0.3
+                temperature=0.3,
+                timeout=20
             )
 
             return resp.choices[0].message.content
@@ -168,6 +175,10 @@ class LLMService:
         except Exception as e:
             print("❌ Doubao LLM chat_with_history_stream error:", e)
             yield None
+
+
+# 创建全局实例
+llm_service = LLMService()
 
 
 # =====================================

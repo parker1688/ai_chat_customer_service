@@ -4,6 +4,7 @@ from middleware.auth import require_admin
 bp = Blueprint("admin_test", __name__, url_prefix="/api/admin/test")
 
 @bp.route("/ping", methods=["GET"])
+@require_admin
 def ping():
     return jsonify({"code": 0, "data": "pong"})
 

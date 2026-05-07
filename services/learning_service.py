@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+#ai_chat_customer_service/services/learning_service.py
 """
 学习服务 - 完整运营级实现
 """
@@ -30,7 +30,8 @@ class LearningService:
         self,
         tenant_id: int,
         trigger_type: str = 'auto',
-        force: bool = False
+        force: bool = False,
+        task_id: Optional[str] = None,
     ) -> Optional[LearningTask]:
         """
         执行学习
@@ -42,7 +43,7 @@ class LearningService:
         try:
             # 检查租户是否存在
             from models.tenant import Tenant
-            tenant = Tenant.query.get(tenant_id)
+            tenant = db.session.get(Tenant, tenant_id)
             if not tenant:
                 self.logger.error(f"Tenant {tenant_id} not found")
                 return None
@@ -53,7 +54,8 @@ class LearningService:
             # 执行学习
             task = engine.run_learning(
                 trigger_type=trigger_type,
-                force=force
+                force=force,
+                task_id=task_id,
             )
 
             return task
@@ -94,9 +96,13 @@ class LearningService:
                         'started_at': running.started_at.isoformat() if running.started_at else None
                     }
 
-            # 触发异步任务 - 局部导入避免循环
+            # 显式投递到 learning 队列，避免落入默认 celery 队列后无人消费。
             from tasks.learning import run_learning_task
-            task = run_learning_task.delay(tenant_id, force)
+            task = run_learning_task.apply_async(
+                args=(tenant_id, force),
+                queue='learning',
+                routing_key='learning',
+            )
 
             return {
                 'status': 'triggered',
@@ -109,6 +115,49 @@ class LearningService:
             return {
                 'status': 'failed',
                 'error': str(e)
+            }
+
+    def trigger_all_learning_async(self, force: bool = False) -> Dict[str, Any]:
+        """异步触发所有启用租户的学习任务。"""
+        try:
+            from models.tenant import Tenant
+
+            tenants = Tenant.query.filter_by(status=1).all()
+            triggered = 0
+            skipped = 0
+            failed = 0
+            items = []
+
+            for tenant in tenants:
+                settings = tenant.settings or {}
+                learning_settings = settings.get('learning', {})
+                if not learning_settings.get('enabled', True):
+                    skipped += 1
+                    items.append({'tenant_id': tenant.id, 'status': 'disabled'})
+                    continue
+
+                result = self.trigger_learning_async(tenant.id, force=force)
+                status = result.get('status')
+                if status in ('triggered', 'already_running'):
+                    triggered += 1
+                else:
+                    failed += 1
+
+                items.append({'tenant_id': tenant.id, 'status': status, 'task_id': result.get('task_id')})
+
+            return {
+                'status': 'triggered',
+                'total': len(tenants),
+                'triggered': triggered,
+                'skipped': skipped,
+                'failed': failed,
+                'items': items,
+            }
+        except Exception as e:
+            self.logger.error(f"Failed to trigger all learning tasks: {e}", exc_info=True)
+            return {
+                'status': 'failed',
+                'error': str(e),
             }
 
     def get_learning_status(self, tenant_id: int) -> Dict[str, Any]:
@@ -184,9 +233,9 @@ class LearningService:
             ).group_by(LearningSample.issues).all()
 
             # 待处理样本
-            pending = LearningSample.query.filter_by(
-                tenant_id=tenant_id,
-                status='pending'
+            pending = LearningSample.query.filter(
+                LearningSample.tenant_id == tenant_id,
+                LearningSample.status.in_(['pending', 'rework'])
             ).count()
 
             # 今日优化
@@ -217,7 +266,7 @@ class LearningService:
         """
         try:
             from models.tenant import Tenant
-            tenant = Tenant.query.get(tenant_id)
+            tenant = db.session.get(Tenant, tenant_id)
 
             if not tenant:
                 return {}
@@ -252,7 +301,7 @@ class LearningService:
         """
         try:
             from models.tenant import Tenant
-            tenant = Tenant.query.get(tenant_id)
+            tenant = db.session.get(Tenant, tenant_id)
 
             if not tenant:
                 return False

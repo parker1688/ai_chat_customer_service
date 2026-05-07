@@ -102,3 +102,16 @@ echo "=========================================" | tee -a $LOG_FILE
 echo "测试完成" | tee -a $LOG_FILE
 echo "详细日志已保存到: $LOG_FILE" | tee -a $LOG_FILE
 echo "=========================================" | tee -a $LOG_FILE
+
+echo "" | tee -a $LOG_FILE
+echo "13️⃣ 运行安全回归测试 (pytest)" | tee -a $LOG_FILE
+if [ -x "venv/bin/pytest" ]; then
+    venv/bin/pytest -q tests/test_security_regressions.py | tee -a $LOG_FILE
+    if [ ${PIPESTATUS[0]} -eq 0 ]; then
+        echo -e "${GREEN}✅ 安全回归测试通过${NC}" | tee -a $LOG_FILE
+    else
+        echo -e "${RED}❌ 安全回归测试失败${NC}" | tee -a $LOG_FILE
+    fi
+else
+    echo -e "${YELLOW}⚠️ 未检测到 venv/bin/pytest，跳过 pytest 回归测试${NC}" | tee -a $LOG_FILE
+fi

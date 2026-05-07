@@ -333,14 +333,16 @@ class SystemService:
     # 登录日志管理
     # =====================================
 
-    def get_login_logs(self, page=1, per_page=20, username=None, status=None, start_date=None, end_date=None):
+    def get_login_logs(self, page=1, per_page=20, username=None, status=None, start_date=None, end_date=None, request_id=None):
         """获取登录日志"""
         query = LoginLog.query
 
-        if username:
-            query = query.filter(LoginLog.username.ilike(f"%{username}%"))
+        if username and len(username.strip()) >= 2:
+            query = query.filter(LoginLog.username.ilike(f"%{username.strip()}%"))
         if status:
             query = query.filter_by(status=status)
+        if request_id:
+            query = query.filter_by(request_id=request_id)
         if start_date:
             query = query.filter(LoginLog.login_time >= start_date)
         if end_date:
@@ -395,16 +397,18 @@ class SystemService:
     # 操作日志管理
     # =====================================
 
-    def get_operation_logs(self, page=1, per_page=20, operator=None, module=None, action=None, start_date=None, end_date=None):
+    def get_operation_logs(self, page=1, per_page=20, operator=None, module=None, action=None, start_date=None, end_date=None, request_id=None):
         """获取操作日志"""
         query = OperationLog.query
 
-        if operator:
-            query = query.filter(OperationLog.operator.ilike(f"%{operator}%"))
+        if operator and len(operator.strip()) >= 2:
+            query = query.filter(OperationLog.operator.ilike(f"%{operator.strip()}%"))
         if module:
             query = query.filter_by(module=module)
         if action:
             query = query.filter_by(action=action)
+        if request_id:
+            query = query.filter_by(request_id=request_id)
         if start_date:
             query = query.filter(OperationLog.operation_time >= start_date)
         if end_date:

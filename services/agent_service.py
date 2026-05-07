@@ -1,8 +1,21 @@
 import random
-from datetime import datetime
+from datetime import datetime, time as time_type
 
 from extensions import db, redis_client
-from models import Agent, Tenant, TenantAgentConfig
+from core.cache import bump_stats_cache_version
+from models import Agent, Conversation, Tenant, TenantAgentConfig
+
+
+def _parse_time(value):
+    """将字符串 'HH:MM' 或 'HH:MM:SS' 转为 datetime.time，已是 time 对象则直接返回"""
+    if value is None:
+        return None
+    if isinstance(value, time_type):
+        return value
+    parts = str(value).split(":")
+    h, m = int(parts[0]), int(parts[1])
+    s = int(parts[2]) if len(parts) > 2 else 0
+    return time_type(h, m, s)
 
 
 class AgentService:
@@ -44,7 +57,11 @@ class AgentService:
 
     def get_agent(self, agent_id):
         """获取单个客服"""
-        return Agent.query.get(agent_id)
+        return db.session.get(Agent, agent_id)
+
+    def get_agent_by_username(self, username):
+        """根据用户名获取客服"""
+        return Agent.query.filter_by(username=username).first()
 
     def create_agent(self, data, created_by):
         """
@@ -57,7 +74,7 @@ class AgentService:
             raise ValueError("用户名已存在")
 
         # 检查租户是否存在
-        tenant = Tenant.query.get(data.get("tenant_id"))
+        tenant = db.session.get(Tenant, data.get("tenant_id"))
         if not tenant:
             raise ValueError("租户不存在")
 
@@ -72,8 +89,8 @@ class AgentService:
             gender=data.get("gender"),
             personality=data.get("personality", {}),
             style_tags=data.get("style_tags", []),
-            active_time_start=data.get("active_time_start"),
-            active_time_end=data.get("active_time_end"),
+            active_time_start=_parse_time(data.get("active_time_start")),
+            active_time_end=_parse_time(data.get("active_time_end")),
             priority=data.get("priority", 10),
             status=3,  # 默认离线
             created_by=created_by
@@ -84,6 +101,7 @@ class AgentService:
 
         db.session.add(agent)
         db.session.commit()
+        bump_stats_cache_version(tenant_id=agent.tenant_id)
 
         return agent
 
@@ -102,7 +120,10 @@ class AgentService:
 
         for field in updatable_fields:
             if field in data:
-                setattr(agent, field, data[field])
+                if field in ('active_time_start', 'active_time_end'):
+                    setattr(agent, field, _parse_time(data[field]))
+                else:
+                    setattr(agent, field, data[field])
 
         # 密码更新
         if data.get("password"):
@@ -114,6 +135,7 @@ class AgentService:
 
         agent.updated_at = datetime.utcnow()
         db.session.commit()
+        bump_stats_cache_version(tenant_id=agent.tenant_id)
 
         return agent
 
@@ -125,6 +147,7 @@ class AgentService:
 
         db.session.delete(agent)
         db.session.commit()
+        bump_stats_cache_version(tenant_id=agent.tenant_id)
         return True
 
     def update_status(self, agent_id, status):
@@ -136,6 +159,7 @@ class AgentService:
         agent.status = status
         agent.updated_at = datetime.utcnow()
         db.session.commit()
+        bump_stats_cache_version(tenant_id=agent.tenant_id)
         return agent
 
     # =============================
@@ -174,37 +198,44 @@ class AgentService:
     # =============================
 
     def select_agent(self, tenant_id, session_id, user_id, question, intent=None):
-        """选择客服（原有逻辑）"""
+        """选择客服（修复版）"""
         config = TenantAgentConfig.query.filter_by(tenant_id=tenant_id).first()
 
-        if not config:
-            return self.get_default_agent(tenant_id)
-
         # 会话保持
-        if config.session_keep:
+        if config and config.session_keep and session_id and redis_client:
             cache_key = f"{self.SESSION_KEY}:{session_id}"
-            agent_id = redis_client.client.get(cache_key)
-            if agent_id:
-                return self.get_agent(int(agent_id))
+            try:
+                agent_id = redis_client.get(cache_key)
+                if agent_id:
+                    agent = self.get_agent(int(agent_id))
+                    if agent and agent.status == 1:
+                        return agent
+            except Exception:
+                pass
 
         # 根据策略选择
-        if config.strategy == "time_based":
+        agent = None
+        if config and config.strategy == "time_based":
             agent = self.select_by_time(tenant_id)
-        elif config.strategy == "intent_based":
+        elif config and config.strategy == "intent_based":
             agent = self.select_by_intent(tenant_id, intent)
         else:
+            # 默认：优先级最高的可接待在线客服
             agent = self.select_random(tenant_id)
 
         if not agent:
             agent = self.get_default_agent(tenant_id)
 
         # 缓存会话客服
-        if config.session_keep and agent:
-            redis_client.client.setex(
-                f"{self.SESSION_KEY}:{session_id}",
-                3600,
-                agent.id
-            )
+        if config and config.session_keep and session_id and agent and redis_client:
+            try:
+                redis_client.setex(
+                    f"{self.SESSION_KEY}:{session_id}",
+                    3600,
+                    agent.id
+                )
+            except Exception:
+                pass
 
         if agent:
             self.update_usage_stats(agent.id)
@@ -215,14 +246,12 @@ class AgentService:
         """按时间选择"""
         now = datetime.utcnow().time()
         agents = Agent.get_available_by_time(tenant_id, now)
+        agents = self._filter_assignable_agents(agents)
         return agents[0] if agents else None
 
     def select_random(self, tenant_id):
         """加权随机选择"""
-        agents = Agent.query.filter_by(
-            tenant_id=tenant_id,
-            status=1
-        ).all()
+        agents = self._list_assignable_online_agents(tenant_id)
 
         if not agents:
             return None
@@ -232,10 +261,7 @@ class AgentService:
 
     def select_by_intent(self, tenant_id, intent):
         """按意图选择"""
-        agents = Agent.query.filter_by(
-            tenant_id=tenant_id,
-            status=1
-        ).all()
+        agents = self._list_assignable_online_agents(tenant_id)
 
         if not intent:
             return self.select_random(tenant_id)
@@ -250,12 +276,36 @@ class AgentService:
         """获取默认客服"""
         config = TenantAgentConfig.query.filter_by(tenant_id=tenant_id).first()
         if config and config.default_agent_id:
-            return self.get_agent(config.default_agent_id)
+            default_agent = self.get_agent(config.default_agent_id)
+            if default_agent and self._is_agent_assignable(default_agent):
+                return default_agent
 
-        return Agent.query.filter_by(
+        agents = self._list_assignable_online_agents(tenant_id)
+        return agents[0] if agents else None
+
+    def _is_agent_assignable(self, agent):
+        if not agent or agent.status != 1:
+            return False
+        max_load = max(agent.max_concurrent or 0, 0)
+        if max_load <= 0:
+            return False
+
+        current_load = Conversation.query.filter_by(
+            tenant_id=agent.tenant_id,
+            agent_id=agent.id,
+            status="active",
+        ).count()
+        return current_load < max_load
+
+    def _filter_assignable_agents(self, agents):
+        return [agent for agent in agents if self._is_agent_assignable(agent)]
+
+    def _list_assignable_online_agents(self, tenant_id):
+        agents = Agent.query.filter_by(
             tenant_id=tenant_id,
-            status=1
-        ).order_by(Agent.priority.desc()).first()
+            status=1,
+        ).order_by(Agent.priority.desc()).all()
+        return self._filter_assignable_agents(agents)
 
     def update_usage_stats(self, agent_id):
         """更新使用统计"""
@@ -264,6 +314,57 @@ class AgentService:
             agent.usage_count += 1
             agent.last_used = datetime.utcnow()
             db.session.commit()
+
+    def select_agent_for_user(self, tenant_id, session_id, user_id, question, intent=None):
+        """兼容旧调度器调用，内部复用 select_agent。"""
+        return self.select_agent(
+            tenant_id=tenant_id,
+            session_id=session_id,
+            user_id=user_id,
+            question=question,
+            intent=intent,
+        )
+
+    def assign_conversation(self, agent_id, conversation_id):
+        """将会话分配给客服。"""
+        conversation = db.session.get(Conversation, conversation_id)
+        if not conversation:
+            return None
+
+        conversation.agent_id = agent_id
+        if conversation.status == "pending":
+            conversation.status = "active"
+        db.session.commit()
+        return conversation
+
+    def get_available_agents(self, tenant_id):
+        """获取租户下可接待的在线客服。"""
+        agents = Agent.query.filter_by(
+            tenant_id=tenant_id,
+            status=1,
+        ).order_by(Agent.priority.desc()).all()
+
+        available = []
+        for agent in agents:
+            current_load = Conversation.query.filter_by(
+                tenant_id=tenant_id,
+                agent_id=agent.id,
+                status="active",
+            ).count()
+            max_load = max(agent.max_concurrent or 0, 0)
+            if max_load <= 0:
+                continue
+            if current_load >= max_load:
+                continue
+
+            available.append({
+                "agent": agent,
+                "current_load": current_load,
+                "max_load": max_load,
+                "load_ratio": current_load / max_load,
+            })
+
+        return available
 
     # =============================
     # 初始化
@@ -302,7 +403,10 @@ class AgentService:
             data["tenant_id"] = tenant_id
             data["password"] = default_password
             data["nickname"] = data.pop("nickname", data["username"])
-            agent = self.create_agent(data, created_by=1)
+            agent = self.create_agent(data, created_by=None)
             created.append(agent)
 
         return created
+
+
+agent_service = AgentService()

@@ -32,6 +32,7 @@ class LoginLog(db.Model):
     # 会话信息
     session_id = db.Column(db.String(128))
     token = db.Column(db.String(500))
+    request_id = db.Column(db.String(64), index=True)
     
     # 位置信息（可选）
     location = db.Column(db.String(200))
@@ -40,6 +41,7 @@ class LoginLog(db.Model):
         db.Index('idx_login_logs_user', 'user_type', 'user_id'),
         db.Index('idx_login_logs_time', 'login_time'),
         db.Index('idx_login_logs_ip', 'ip_address'),
+        db.Index('idx_login_logs_request_id', 'request_id'),
     )
 
     def to_dict(self):
@@ -57,6 +59,7 @@ class LoginLog(db.Model):
             'status': self.status,
             'fail_reason': self.fail_reason,
             'session_id': self.session_id,
+            'request_id': self.request_id,
             'location': self.location
         }
 

@@ -131,7 +131,7 @@ def create_agent():
         # 添加租户ID
         data["tenant_id"] = tenant_id
 
-        agent = agent_service.create_agent(data, created_by=0)  # 租户创建，created_by设为0
+        agent = agent_service.create_agent(data, created_by=None)
 
         return success(agent.to_dict())
 

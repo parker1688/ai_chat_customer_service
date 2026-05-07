@@ -28,7 +28,7 @@ class User(db.Model):
     
     # 用户基本信息
     nickname = db.Column(db.String(100))
-    avatar = db.Column(db.String(200))
+    avatar = db.Column(db.Text)
     email = db.Column(db.String(100))
     phone = db.Column(db.String(20))
     
@@ -146,7 +146,7 @@ class User(db.Model):
             # 如果租户对象不存在，尝试从数据库查询
             try:
                 from models.tenant import Tenant
-                tenant = Tenant.query.get(self.tenant_id)
+                tenant = db.session.get(Tenant, self.tenant_id)
                 tenant_name = tenant.platform_name if tenant else f"租户{self.tenant_id}"
             except:
                 # 如果查询失败，返回一个默认值
@@ -223,6 +223,13 @@ class User(db.Model):
         if not user:
             nickname = user_info.get('nickname') if user_info else original_user_id
             avatar = user_info.get('avatar') if user_info else None
+            if not avatar:
+                from models.user_avatar_preset import UserAvatarPreset
+                gender = user_info.get('gender') if user_info else None
+                avatar = UserAvatarPreset.random_avatar(gender)
+                if not avatar:
+                    from constants.user_avatars import get_random_user_avatar
+                    avatar = get_random_user_avatar()
             extra_info = {k: v for k, v in user_info.items() if k not in ['nickname', 'avatar']} if user_info else {}
             
             user = cls(

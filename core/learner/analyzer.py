@@ -112,16 +112,35 @@ class SampleAnalyzer:
         try:
             start_date = datetime.utcnow() - timedelta(days=days)
 
-            # 按天分组查询
-            if interval == 'day':
-                date_trunc = func.date_trunc('day', LearningSample.created_at)
-            elif interval == 'week':
-                date_trunc = func.date_trunc('week', LearningSample.created_at)
+            dialect_name = db.engine.dialect.name
+
+            # 不同数据库的时间分桶函数不一致，按方言选择实现。
+            if dialect_name == 'postgresql':
+                if interval == 'day':
+                    date_bucket = func.date_trunc('day', LearningSample.created_at)
+                elif interval == 'week':
+                    date_bucket = func.date_trunc('week', LearningSample.created_at)
+                else:
+                    date_bucket = func.date_trunc('month', LearningSample.created_at)
+            elif dialect_name in ('mysql', 'mariadb'):
+                if interval == 'day':
+                    date_bucket = func.date_format(LearningSample.created_at, '%Y-%m-%d')
+                elif interval == 'week':
+                    date_bucket = func.date_format(LearningSample.created_at, '%x-%v')
+                else:
+                    date_bucket = func.date_format(LearningSample.created_at, '%Y-%m-01')
+            elif dialect_name == 'sqlite':
+                if interval == 'day':
+                    date_bucket = func.strftime('%Y-%m-%d', LearningSample.created_at)
+                elif interval == 'week':
+                    date_bucket = func.strftime('%Y-%W', LearningSample.created_at)
+                else:
+                    date_bucket = func.strftime('%Y-%m-01', LearningSample.created_at)
             else:
-                date_trunc = func.date_trunc('month', LearningSample.created_at)
+                date_bucket = func.date(LearningSample.created_at)
 
             results = db.session.query(
-                date_trunc.label('date'),
+                date_bucket.label('date'),
                 func.count(LearningSample.id).label('count'),
                 func.avg(LearningSample.user_rating).label('avg_rating'),
                 func.count(LearningSample.optimized_answer).label('optimized_count')
@@ -129,15 +148,20 @@ class SampleAnalyzer:
                 LearningSample.tenant_id == self.tenant_id,
                 LearningSample.created_at >= start_date
             ).group_by(
-                date_trunc
+                date_bucket
             ).order_by(
-                date_trunc
+                date_bucket
             ).all()
 
             trends = []
             for r in results:
+                bucket = r.date
+                if hasattr(bucket, 'isoformat'):
+                    date_value = bucket.isoformat()
+                else:
+                    date_value = str(bucket) if bucket is not None else None
                 trends.append({
-                    'date': r.date.isoformat() if r.date else None,
+                    'date': date_value,
                     'samples': r.count,
                     'avg_rating': round(r.avg_rating, 2) if r.avg_rating else 0,
                     'optimized': r.optimized_count

@@ -20,7 +20,13 @@ class EmbeddingService:
             # 从环境变量获取配置
             cls._instance.api_key = os.getenv("ARK_API_KEY")
             cls._instance.base_url = os.getenv("DOUBAO_API_URL", "https://ark.cn-beijing.volces.com/api/v3")
-            cls._instance.model = "doubao-embedding-large"
+            cls._instance.model = (
+                os.getenv("DOUBAO_EMBEDDING_ENDPOINT")
+                or os.getenv("ARK_EMBEDDING_ENDPOINT_ID")
+                or os.getenv("DOUBAO_EMBEDDING_MODEL")
+                or os.getenv("EMBEDDING_MODEL")
+                or "doubao-embedding-v1"
+            )
 
             print("✅ EmbeddingService initialized (singleton)")
 

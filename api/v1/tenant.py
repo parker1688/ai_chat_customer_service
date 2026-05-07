@@ -11,10 +11,9 @@ from services.chat_admin_service import ChatAdminService
 from services.tenant_service import TenantService
 from extensions import db
 from models import Conversation, Message
-from config import Config  # 导入 Config
+from config import Config
 from utils.user_id import get_original_user_id, parse_user_id
 
-# 创建蓝图
 bp = Blueprint("tenant", __name__, url_prefix="/api/v1/tenant")
 chat_admin_service = ChatAdminService()
 tenant_service = TenantService()
@@ -43,9 +42,6 @@ def error(message, code=400):
 def login():
     """
     租户登录接口
-    - 不需要token验证
-    - 验证用户名密码
-    - 返回正确的租户token
     """
     try:
         data = request.json or {}
@@ -55,26 +51,22 @@ def login():
         if not username or not password:
             return error("username and password required", 400)
 
-        # 验证租户
         tenant = tenant_service.login(username, password)
         
         if not tenant:
             return error("invalid credentials", 401)
 
-        # 检查租户状态
         if tenant.status != 1:
             return error("tenant is not active", 403)
 
-        # 生成正确的租户token - 使用 JWT_SECRET_KEY
         token = jwt.encode({
             'tenant_id': tenant.id,
             'username': tenant.username,
             'merchant_no': tenant.merchant_no,
             'type': 'tenant',
             'exp': datetime.utcnow() + timedelta(hours=24)
-        }, Config.JWT_SECRET_KEY, algorithm='HS256')  # ✅ 改为 JWT_SECRET_KEY
+        }, Config.JWT_SECRET_KEY, algorithm='HS256')
 
-        # 更新最后登录时间
         tenant.last_login = datetime.utcnow()
         db.session.commit()
 
@@ -116,14 +108,12 @@ def verify_token():
         token = auth_header.split(' ')[1]
         
         try:
-            # 使用 JWT_SECRET_KEY 验证
-            payload = jwt.decode(token, Config.JWT_SECRET_KEY, algorithms=['HS256'])  # ✅ 改为 JWT_SECRET_KEY
+            payload = jwt.decode(token, Config.JWT_SECRET_KEY, algorithms=['HS256'])
             tenant_id = payload.get('tenant_id')
             
             if not tenant_id or payload.get('type') != 'tenant':
                 return error("Invalid token", 401)
             
-            # 获取最新租户信息
             tenant = tenant_service.get_tenant(tenant_id)
             
             if not tenant or tenant.status != 1:
@@ -153,7 +143,6 @@ def verify_token():
 def refresh_token():
     """
     刷新租户Token
-    使用旧的Token换取新的Token
     """
     try:
         auth_header = request.headers.get('Authorization')
@@ -164,27 +153,24 @@ def refresh_token():
         old_token = auth_header.split(' ')[1]
         
         try:
-            # 验证旧Token（即使过期也尝试解码）- 使用 JWT_SECRET_KEY
-            payload = jwt.decode(old_token, Config.JWT_SECRET_KEY, algorithms=['HS256'], options={"verify_exp": False})  # ✅ 改为 JWT_SECRET_KEY
+            payload = jwt.decode(old_token, Config.JWT_SECRET_KEY, algorithms=['HS256'], options={"verify_exp": False})
             tenant_id = payload.get('tenant_id')
             
             if not tenant_id or payload.get('type') != 'tenant':
                 return error("Invalid token", 401)
             
-            # 获取租户信息
             tenant = tenant_service.get_tenant(tenant_id)
             
             if not tenant or tenant.status != 1:
                 return error("Tenant not found or inactive", 401)
             
-            # 生成新Token - 使用 JWT_SECRET_KEY
             new_token = jwt.encode({
                 'tenant_id': tenant.id,
                 'merchant_no': tenant.merchant_no,
                 'username': tenant.username,
                 'type': 'tenant',
                 'exp': datetime.utcnow() + timedelta(hours=24)
-            }, Config.JWT_SECRET_KEY, algorithm='HS256')  # ✅ 改为 JWT_SECRET_KEY
+            }, Config.JWT_SECRET_KEY, algorithm='HS256')
             
             return success({
                 "token": new_token,
@@ -203,7 +189,6 @@ def refresh_token():
 def change_password():
     """
     修改租户密码
-    需要提供旧密码和新密码
     """
     try:
         tenant_id = g.tenant_id
@@ -215,9 +200,8 @@ def change_password():
         if not old_password or not new_password:
             return error("old_password and new_password are required", 400)
         
-        # 验证旧密码
         from models import Tenant
-        tenant = Tenant.query.get(tenant_id)
+        tenant = db.session.get(Tenant, tenant_id)
         
         if not tenant:
             return error("Tenant not found", 404)
@@ -225,7 +209,6 @@ def change_password():
         if not tenant.check_password(old_password):
             return error("Old password is incorrect", 401)
         
-        # 更新密码
         success = tenant_service.update_password(tenant_id, new_password)
         
         if not success:
@@ -242,7 +225,6 @@ def change_password():
 def reset_api_key():
     """
     重置租户的API Key
-    需要提供密码验证
     """
     try:
         tenant_id = g.tenant_id
@@ -253,9 +235,8 @@ def reset_api_key():
         if not password:
             return error("password is required", 400)
         
-        # 验证密码
         from models import Tenant
-        tenant = Tenant.query.get(tenant_id)
+        tenant = db.session.get(Tenant, tenant_id)
         
         if not tenant:
             return error("Tenant not found", 404)
@@ -263,7 +244,6 @@ def reset_api_key():
         if not tenant.check_password(password):
             return error("Password is incorrect", 401)
         
-        # 重置API Key
         new_api_key = tenant_service.reset_api_key(tenant_id)
         
         if not new_api_key:
@@ -287,13 +267,11 @@ def get_info():
     try:
         tenant_id = g.tenant_id
         
-        # 获取租户信息
         tenant = tenant_service.get_tenant(tenant_id)
         
         if not tenant:
             return error("Tenant not found", 404)
         
-        # 获取今日已用配额
         from extensions import redis_client
         key = f"tenant:quota:{tenant_id}:{datetime.utcnow().date()}"
         used = redis_client.get(key)
@@ -334,22 +312,60 @@ def get_info():
 @require_tenant_auth
 def get_conversations():
     """
-    获取当前租户的会话列表
+    获取当前租户的会话列表（按用户去重，只显示最新会话）
     """
     try:
         tenant_id = g.tenant_id
+        Conversation.sync_offline_by_expired_tokens(tenant_id=tenant_id)
         page = int(request.args.get("page", 1))
         per_page = int(request.args.get("per_page", 20))
         status = request.args.get("status")
 
-        result = chat_admin_service.get_conversations(
-            tenant_id=tenant_id,
-            status=status,
-            page=page,
-            per_page=per_page
-        )
+        from sqlalchemy import func, and_
+        
+        # 子查询：每个用户的最新会话时间
+        subquery = db.session.query(
+            Conversation.user_id,
+            func.max(Conversation.created_at).label('latest_time')
+        ).filter(
+            Conversation.tenant_id == tenant_id
+        ).group_by(Conversation.user_id).subquery()
+        
+        # 主查询：只取每个用户的最新会话
+        query = Conversation.query.join(
+            subquery,
+            and_(
+                Conversation.user_id == subquery.c.user_id,
+                Conversation.created_at == subquery.c.latest_time
+            )
+        ).filter(Conversation.tenant_id == tenant_id)
+        
+        if status:
+            query = query.filter(Conversation.status == status)
+        
+        query = query.order_by(Conversation.last_message_time.desc().nullslast())
+        
+        pagination = query.paginate(page=page, per_page=per_page, error_out=False)
+        
+        items = []
+        for conv in pagination.items:
+            conv_dict = conv.to_dict()
+            # 未读消息数
+            unread_count = Message.query.filter(
+                Message.conversation_id == conv.id,
+                Message.direction == 'user',
+                Message.status == 'sent'
+            ).count()
+            conv_dict['unread_count'] = unread_count
+            items.append(conv_dict)
 
-        return success(result)
+        return success({
+            "items": items,
+            "total": pagination.total,
+            "page": page,
+            "per_page": per_page,
+            "pages": pagination.pages
+        })
 
     except Exception as e:
         return error(str(e), 500)
@@ -363,7 +379,7 @@ def get_conversation(conversation_id):
     """
     try:
         tenant_id = g.tenant_id
-        conversation = Conversation.query.get(conversation_id)
+        conversation = db.session.get(Conversation, conversation_id)
 
         if not conversation or conversation.tenant_id != tenant_id:
             return error("conversation not found", 404)
@@ -378,25 +394,44 @@ def get_conversation(conversation_id):
 @require_tenant_auth
 def get_messages(conversation_id):
     """
-    获取会话消息
+    获取会话消息（返回该用户在此租户下所有会话的全量历史，与用户端体验一致）
     """
     try:
         tenant_id = g.tenant_id
-        conversation = Conversation.query.get(conversation_id)
+        conversation = db.session.get(Conversation, conversation_id)
 
         if not conversation or conversation.tenant_id != tenant_id:
             return error("conversation not found", 404)
 
         page = int(request.args.get("page", 1))
-        per_page = int(request.args.get("per_page", 50))
+        per_page = int(request.args.get("per_page", 100))
 
-        result = chat_admin_service.get_conversation_messages(
-            conversation_id=conversation_id,
-            page=page,
-            per_page=per_page
-        )
+        # 查询该用户在此租户下所有会话的消息（跨 conversation 历史）
+        user_id = conversation.user_id
+        conv_ids = db.session.query(Conversation.id).filter(
+            Conversation.tenant_id == tenant_id,
+            Conversation.user_id == user_id
+        ).subquery()
 
-        return success(result)
+        messages_query = Message.query.filter(
+            Message.conversation_id.in_(db.session.query(conv_ids.c.id))
+        ).order_by(Message.created_at.asc())
+
+        pagination = messages_query.paginate(page=page, per_page=per_page, error_out=False)
+
+        items = []
+        for msg in pagination.items:
+            d = msg.to_dict()
+            d['is_mine'] = (d.get('direction') == 'agent')
+            items.append(d)
+
+        return success({
+            'items': items,
+            'total': pagination.total,
+            'page': page,
+            'per_page': per_page,
+            'pages': pagination.pages,
+        })
 
     except Exception as e:
         return error(str(e), 500)
@@ -411,7 +446,7 @@ def send_message(conversation_id):
     try:
         tenant_id = g.tenant_id
 
-        conversation = Conversation.query.get(conversation_id)
+        conversation = db.session.get(Conversation, conversation_id)
         if not conversation or conversation.tenant_id != tenant_id:
             return error("conversation not found", 404)
 
@@ -439,7 +474,10 @@ def send_message(conversation_id):
         db.session.add(message)
         db.session.commit()
 
-        return success(message.to_dict())
+        msg_dict = message.to_dict()
+        msg_dict['is_mine'] = True
+
+        return success(msg_dict)
 
     except Exception as e:
         db.session.rollback()
@@ -454,7 +492,7 @@ def update_status(conversation_id):
     """
     try:
         tenant_id = g.tenant_id
-        conversation = Conversation.query.get(conversation_id)
+        conversation = db.session.get(Conversation, conversation_id)
 
         if not conversation or conversation.tenant_id != tenant_id:
             return error("conversation not found", 404)
@@ -474,43 +512,3 @@ def update_status(conversation_id):
         return error(str(e), 500)
 
 
-@bp.route("/stats", methods=["GET"])
-@require_tenant_auth
-def get_stats():
-    """
-    获取租户的会话统计
-    """
-    try:
-        tenant_id = g.tenant_id
-        
-        # 今日会话
-        today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-        today_count = Conversation.query.filter(
-            Conversation.tenant_id == tenant_id,
-            Conversation.created_at >= today_start
-        ).count()
-
-        # 等待人工
-        pending_count = Conversation.query.filter_by(
-            tenant_id=tenant_id,
-            status='pending'
-        ).count()
-
-        # AI回复数量（最近7天）
-        week_start = datetime.utcnow() - timedelta(days=7)
-        ai_count = Message.query.join(Conversation).filter(
-            Conversation.tenant_id == tenant_id,
-            Message.direction == 'agent',
-            Message.sender_id == 'ai',
-            Message.created_at >= week_start
-        ).count()
-
-        return success({
-            "today_conversations": today_count,
-            "pending_conversations": pending_count,
-            "ai_replies_week": ai_count,
-            "total_conversations": Conversation.query.filter_by(tenant_id=tenant_id).count()
-        })
-
-    except Exception as e:
-        return error(str(e), 500)

@@ -4,7 +4,7 @@
 """
 from functools import wraps
 from flask import request, jsonify, g
-from models import User, UserToken
+from models import User, UserToken, Conversation
 from extensions import db
 
 
@@ -64,16 +64,19 @@ def verify_user_api(f):
 
 def verify_conversation_token(f):
     """
-    验证对话Token（1小时有效期）
+    验证对话Token（后端统一判定：滑动过期 + 绝对过期）
     用于发送消息等会话内操作
     """
     @wraps(f)
     def decorated(*args, **kwargs):
         token = request.headers.get('X-Conversation-Token')
-        
+
+        # 兼容 query/body 传 token，避免运算符优先级导致 query token 被忽略。
         if not token:
-            # 也可以从请求参数中获取
-            token = request.args.get('token') or request.json.get('token') if request.is_json else None
+            token = request.args.get('token')
+        if not token and request.is_json:
+            payload = request.get_json(silent=True) or {}
+            token = payload.get('token')
         
         if not token:
             return jsonify({
@@ -92,6 +95,11 @@ def verify_conversation_token(f):
         
         # 检查token是否有效
         if not user_token.is_valid():
+            # token 已过期，后端即时回写会话状态，避免管理端仍显示进行中。
+            conversation = db.session.get(Conversation, user_token.conversation_id)
+            if conversation and conversation.status == 'active':
+                conversation.status = 'offline'
+                db.session.commit()
             return jsonify({
                 "code": 401,
                 "message": "Conversation token expired",

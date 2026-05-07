@@ -35,11 +35,11 @@ def random_datetime(start_year=2024):
     return start + timedelta(seconds=random.randint(0, int((end - start).total_seconds())))
 
 def generate_admins(count=3):
-    print(f\"📝 生成 {count} 个管理员...\")
+    print(f"📝 生成 {count} 个管理员...")
     admins = []
     for i in range(count):
         admin = Admin(
-            username=f\"admin{i+1}\" if i > 0 else \"admin\",
+            username=f"admin{i+1}" if i > 0 else "admin",
             password_hash=generate_password_hash('admin123'),
             real_name=fake.name(),
             email=random_email(),
@@ -52,11 +52,11 @@ def generate_admins(count=3):
         admins.append(admin)
     db.session.add_all(admins)
     db.session.commit()
-    print(f\"✅ 已创建 {count} 个管理员\")
+    print(f"✅ 已创建 {count} 个管理员")
     return admins
 
 def generate_roles():
-    print(\"📝 生成角色数据...\")
+    print("📝 生成角色数据...")
     roles_data = [
         {'name': '超级管理员', 'code': 'super_admin', 'description': '系统超级管理员'},
         {'name': '管理员', 'code': 'admin', 'description': '普通管理员'},
@@ -78,11 +78,11 @@ def generate_roles():
     
     db.session.add_all(roles)
     db.session.commit()
-    print(f\"✅ 已创建 {len(roles)} 个角色\")
+    print(f"✅ 已创建 {len(roles)} 个角色")
     return roles
 
 def generate_permissions():
-    print(\"📝 生成权限数据...\")
+    print("📝 生成权限数据...")
     
     modules = ['tenant', 'agent', 'knowledge', 'conversation', 'stats', 'billing', 'admin', 'system']
     actions = ['create', 'read', 'update', 'delete', 'export', 'import']
@@ -91,10 +91,10 @@ def generate_permissions():
     for module in modules:
         for action in actions:
             perm = Permission(
-                name=f\"{module}:{action}\",
-                code=f\"{module}:{action}\",
+                name=f"{module}:{action}",
+                code=f"{module}:{action}",
                 module=module,
-                description=f\"{module}模块{action}权限\",
+                description=f"{module}模块{action}权限",
                 created_at=datetime.now(),
                 updated_at=datetime.now()
             )
@@ -102,11 +102,11 @@ def generate_permissions():
     
     db.session.add_all(permissions)
     db.session.commit()
-    print(f\"✅ 已创建 {len(permissions)} 个权限\")
+    print(f"✅ 已创建 {len(permissions)} 个权限")
     return permissions
 
 def generate_tenants(count=5):
-    print(f\"📝 生成 {count} 个租户...\")
+    print(f"📝 生成 {count} 个租户...")
     
     roles = Role.query.all()
     if not roles:
@@ -131,7 +131,7 @@ def generate_tenants(count=5):
             merchant_no='M' + random_string(15).upper(),
             api_key=random_string(32),
             api_ip_whitelist=','.join([fake.ipv4() for _ in range(random.randint(1, 3))]),
-            username=f\"tenant_{random_string(6)}\",
+            username=f"tenant_{random_string(6)}",
             password_hash=generate_password_hash('tenant123'),
             role_id=random.choice(roles).id,
             plan_type=random.choice(plan_types),
@@ -152,11 +152,11 @@ def generate_tenants(count=5):
     
     db.session.add_all(tenants)
     db.session.commit()
-    print(f\"✅ 已创建 {len(tenants)} 个租户\")
+    print(f"✅ 已创建 {len(tenants)} 个租户")
     return tenants
 
 def generate_agents(tenants, count_per_tenant=3):
-    print(f\"📝 为每个租户生成 {count_per_tenant} 个客服...\")
+    print(f"📝 为每个租户生成 {count_per_tenant} 个客服...")
     
     statuses = [1, 2]
     agents = []
@@ -178,11 +178,11 @@ def generate_agents(tenants, count_per_tenant=3):
     
     db.session.add_all(agents)
     db.session.commit()
-    print(f\"✅ 已创建 {len(agents)} 个客服\")
+    print(f"✅ 已创建 {len(agents)} 个客服")
     return agents
 
 def generate_users(tenants, count_per_tenant=10):
-    print(f\"📝 为每个租户生成 {count_per_tenant} 个用户...\")
+    print(f"📝 为每个租户生成 {count_per_tenant} 个用户...")
     
     users = []
     for tenant in tenants:
@@ -190,7 +190,7 @@ def generate_users(tenants, count_per_tenant=10):
             first_seen = random_datetime()
             user = User(
                 tenant_id=tenant.id,
-                user_id=f\"user_{random_string(8)}\",
+                user_id=f"user_{random_string(8)}",
                 nickname=fake.name(),
                 avatar=fake.image_url(),
                 phone=random_phone(),
@@ -205,11 +205,11 @@ def generate_users(tenants, count_per_tenant=10):
     
     db.session.add_all(users)
     db.session.commit()
-    print(f\"✅ 已创建 {len(users)} 个用户\")
+    print(f"✅ 已创建 {len(users)} 个用户")
     return users
 
 def generate_conversations(tenants, users, agents, count_per_tenant=20):
-    print(f\"📝 为每个租户生成 {count_per_tenant} 个对话...\")
+    print(f"📝 为每个租户生成 {count_per_tenant} 个对话...")
     
     statuses = ['active', 'resolved', 'pending', 'closed']
     intents = ['咨询', '投诉', '建议', '售后', '其他']
@@ -250,11 +250,11 @@ def generate_conversations(tenants, users, agents, count_per_tenant=20):
     
     db.session.add_all(conversations)
     db.session.commit()
-    print(f\"✅ 已创建 {len(conversations)} 个对话\")
+    print(f"✅ 已创建 {len(conversations)} 个对话")
     return conversations
 
 def generate_messages(conversations, count_per_conv=5):
-    print(f\"📝 为每个对话生成 {count_per_conv} 条消息...\")
+    print(f"📝 为每个对话生成 {count_per_conv} 条消息...")
     
     directions = ['user', 'agent', 'system']
     content_types = ['text', 'image', 'file']
@@ -279,10 +279,10 @@ def generate_messages(conversations, count_per_conv=5):
     
     db.session.add_all(messages)
     db.session.commit()
-    print(f\"✅ 已创建 {len(messages)} 条消息\")
+    print(f"✅ 已创建 {len(messages)} 条消息")
 
 def generate_knowledge_base(tenants, count_per_tenant=10):
-    print(f\"📝 为每个租户生成 {count_per_tenant} 条知识...\")
+    print(f"📝 为每个租户生成 {count_per_tenant} 条知识...")
     
     categories = ['recharge', 'withdraw', 'activity', 'game_rules', 'binding', 'security', 'other']
     
@@ -308,10 +308,10 @@ def generate_knowledge_base(tenants, count_per_tenant=10):
     
     db.session.add_all(knowledge_items)
     db.session.commit()
-    print(f\"✅ 已创建 {len(knowledge_items)} 条知识\")
+    print(f"✅ 已创建 {len(knowledge_items)} 条知识")
 
 def generate_logs(admins, tenants, count=100):
-    print(f\"📝 生成操作日志和登录日志...\")
+    print(f"📝 生成操作日志和登录日志...")
     
     actions = ['create', 'update', 'delete', 'login', 'logout', 'export', 'import']
     target_types = ['tenant', 'agent', 'user', 'conversation', 'knowledge', 'system']
@@ -341,10 +341,10 @@ def generate_logs(admins, tenants, count=100):
         db.session.add(login_log)
     
     db.session.commit()
-    print(f\"✅ 已生成 {count} 条操作日志和登录日志\")
+    print(f"✅ 已生成 {count} 条操作日志和登录日志")
 
 def generate_system_configs():
-    print(\"📝 生成系统配置...\")
+    print("📝 生成系统配置...")
     
     configs_data = [
         {'key': 'site_name', 'value': 'AI客服平台', 'category': 'base', 'description': '站点名称'},
@@ -371,12 +371,12 @@ def generate_system_configs():
     
     db.session.add_all(configs)
     db.session.commit()
-    print(f\"✅ 已创建 {len(configs)} 条系统配置\")
+    print(f"✅ 已创建 {len(configs)} 条系统配置")
 
 def generate_all():
-    print(\"=\" * 50)
-    print(\"🚀 开始生成测试数据...\")
-    print(\"=\" * 50)
+    print("=" * 50)
+    print("🚀 开始生成测试数据...")
+    print("=" * 50)
     
     with app.app_context():
         # 生成基础数据
@@ -396,18 +396,18 @@ def generate_all():
         generate_logs(admins, tenants, 50)
         generate_system_configs()
         
-        print(\"=\" * 50)
-        print(\"✅ 所有测试数据生成完成！\")
-        print(\"=\" * 50)
-        print(\"\n📊 数据统计:\")
-        print(f\"   - 管理员: {len(admins)}\")
-        print(f\"   - 角色: {len(roles)}\")
-        print(f\"   - 权限: {len(permissions)}\")
-        print(f\"   - 租户: {len(tenants)}\")
-        print(f\"   - 客服: {len(agents)}\")
-        print(f\"   - 用户: {len(users)}\")
-        print(f\"   - 对话: {len(conversations)}\")
-        print(\"=\" * 50)
+        print("=" * 50)
+        print("✅ 所有测试数据生成完成！")
+        print("=" * 50)
+        print("\n📊 数据统计:")
+        print(f"   - 管理员: {len(admins)}")
+        print(f"   - 角色: {len(roles)}")
+        print(f"   - 权限: {len(permissions)}")
+        print(f"   - 租户: {len(tenants)}")
+        print(f"   - 客服: {len(agents)}")
+        print(f"   - 用户: {len(users)}")
+        print(f"   - 对话: {len(conversations)}")
+        print("=" * 50)
 
 if __name__ == '__main__':
     generate_all()

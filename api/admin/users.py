@@ -1,16 +1,12 @@
 # api/admin/users.py
 from flask import Blueprint, request, jsonify, g, current_app
-from werkzeug.security import check_password_hash
-import jwt
-import datetime
 from flasgger import swag_from
 
-from models.admin import Admin
 from services.user_service import UserService
 from services.log_service import LogService
 from middleware.auth import require_admin
 from extensions import db
-from config import Config
+from api.admin.users_auth_routes import register_users_auth_routes
 
 bp = Blueprint("admin_users", __name__, url_prefix="/api/admin/users")
 user_service = UserService()
@@ -32,162 +28,7 @@ def error(message, code=400):
     }
 
 
-# ===================================
-# 管理员登录
-# ===================================
-@bp.route("/login", methods=["POST"])
-def login():
-    """
-    管理员登录接口
-    """
-    data = request.get_json()
-
-    username = data.get("username")
-    password = data.get("password")
-
-    if not username or not password:
-        # 记录参数错误日志
-        LogService.log_login(
-            username=username or 'unknown',
-            user_type='admin',
-            user_id=0,
-            status='failed',
-            fail_reason='缺少用户名或密码'
-        )
-        return jsonify({"code": 400, "message": "参数错误"}), 400
-
-    admin = Admin.query.filter_by(username=username).first()
-    
-    ip = LogService.get_client_ip()
-    ua = request.headers.get('User-Agent', '')
-
-    if not admin:
-        # 记录用户不存在
-        LogService.log_login(
-            username=username,
-            user_type='admin',
-            user_id=0,
-            status='failed',
-            fail_reason='账号或密码错误'
-        )
-        return jsonify({"code": 401, "message": "账号或密码错误"}), 401
-
-    if not check_password_hash(admin.password_hash, password):
-        # 记录密码错误
-        LogService.log_login(
-            username=username,
-            user_type='admin',
-            user_id=admin.id,
-            status='failed',
-            fail_reason='账号或密码错误'
-        )
-        return jsonify({"code": 401, "message": "账号或密码错误"}), 401
-
-    if admin.status != 1:
-        # 记录账号禁用
-        LogService.log_login(
-            username=username,
-            user_type='admin',
-            user_id=admin.id,
-            status='failed',
-            fail_reason='账号已被禁用'
-        )
-        return jsonify({"code": 403, "message": "账号已禁用"}), 403
-
-    # 更新最后登录时间
-    admin.last_login = datetime.datetime.now()
-    admin.last_login_ip = ip
-    db.session.commit()
-
-    payload = {
-        "admin_id": admin.id,
-        "username": admin.username,
-        "role": admin.role,
-        "exp": datetime.datetime.utcnow() + datetime.timedelta(hours=12)
-    }
-
-    token = jwt.encode(
-        payload,
-        Config.JWT_SECRET_KEY,
-        algorithm="HS256"
-    )
-
-    # 记录成功登录日志
-    LogService.log_login(
-        username=username,
-        user_type='admin',
-        user_id=admin.id,
-        status='success',
-        ip_address=ip,
-        user_agent=ua,
-        session_id=request.headers.get('X-Session-ID'),
-        token=token
-    )
-
-    # 记录操作日志
-    LogService.log_operation(
-        operator=username,
-        operator_type='admin',
-        operator_id=admin.id,
-        module='auth',
-        action='login',
-        description=f'管理员 {username} 登录系统',
-        ip_address=ip,
-        user_agent=ua,
-        request_method='POST',
-        request_path='/api/admin/users/login',
-        request_id=getattr(g, 'request_id', None)
-    )
-
-    return jsonify({
-        "code": 0,
-        "message": "success",
-        "data": {
-            "token": token,
-            "admin": {
-                "id": admin.id,
-                "username": admin.username,
-                "role": admin.role
-            }
-        }
-    })
-
-
-# ===================================
-# 管理员登出
-# ===================================
-@bp.route("/logout", methods=["POST"])
-@require_admin
-def logout():
-    """
-    管理员登出接口
-    """
-    try:
-        # 记录登出日志
-        LogService.log_logout(
-            username=g.get('admin_username') or g.get('username') or 'system',
-            user_type='admin',
-            user_id=g.get('admin_id', 0)
-        )
-
-        # 记录操作日志
-        LogService.log_operation(
-            operator=g.get('admin_username') or g.get('username') or 'system',
-            operator_type='admin',
-            operator_id=g.get('admin_id', 0),
-            module='auth',
-            action='logout',
-            description=f'管理员登出系统',
-            request_method='POST',
-            request_path='/api/admin/users/logout',
-            request_id=getattr(g, 'request_id', None)
-        )
-
-        return jsonify({"code": 0, "message": "登出成功", "data": {}})
-
-    except Exception as e:
-        current_app.logger.error(f"登出失败: {str(e)}")
-        return jsonify({"code": 500, "message": "登出失败"}), 500
+register_users_auth_routes(bp)
 
 
 # ===================================
@@ -790,9 +631,11 @@ def export_users():
         if not tenant_id:
             return error("tenant_id is required", 400)
 
-        # 获取用户数据
+        # 获取用户数据（限制最多 5000 条，防止大数据量 OOM）
         from models.user import User
-        users = User.query.filter_by(tenant_id=tenant_id).all()
+        limit = int(request.args.get("limit", 5000))
+        limit = min(limit, 5000)
+        users = User.query.filter_by(tenant_id=tenant_id).limit(limit).all()
 
         # 记录操作日志
         LogService.log_operation(
@@ -929,7 +772,7 @@ def debug_user(user_id):
         else:
             # 尝试直接查询租户
             from models.tenant import Tenant
-            tenant = Tenant.query.get(user.tenant_id)
+            tenant = db.session.get(Tenant, user.tenant_id)
             debug_info["direct_tenant_query"] = tenant is not None
             if tenant:
                 debug_info["direct_tenant_name"] = tenant.platform_name
@@ -966,7 +809,7 @@ def get_user_simple(user_id):
     try:
         from models.user import User
         
-        user = User.query.get(user_id)
+        user = db.session.get(User, user_id)
         
         if not user:
             return jsonify({"code": 404, "message": "user_not_found"}), 404

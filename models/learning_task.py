@@ -4,7 +4,6 @@
 运营级别：记录每次学习任务的详细统计和结果
 """
 from datetime import datetime
-from sqlalchemy.dialects.postgresql import JSONB
 from extensions import db
 
 
@@ -30,10 +29,10 @@ class LearningTask(db.Model):
     applied_count = db.Column(db.Integer, default=0)  # 应用到知识库的数量
 
     # 问题分布统计
-    issues_stats = db.Column(JSONB, default=dict)  # {'too_short': 10, 'irrelevant': 5}
+    issues_stats = db.Column(db.JSON, default=dict)  # {'too_short': 10, 'irrelevant': 5}
 
     # 场景统计
-    scene_stats = db.Column(JSONB, default=dict)  # {'recharge': {'count': 20, 'avg_rating': 3.5}}
+    scene_stats = db.Column(db.JSON, default=dict)  # {'recharge': {'count': 20, 'avg_rating': 3.5}}
 
     # 性能指标
     processing_time = db.Column(db.Float)  # 处理耗时(秒)
@@ -44,7 +43,7 @@ class LearningTask(db.Model):
     error_message = db.Column(db.Text)
 
     # 结果数据
-    result = db.Column(JSONB, default=dict)  # 详细结果
+    result = db.Column(db.JSON, default=dict)  # 详细结果
 
     # 时间戳
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
@@ -69,6 +68,21 @@ class LearningTask(db.Model):
         :param task_id: Celery任务ID
         :return: LearningTask对象
         """
+        if task_id:
+            existing = cls.query.filter_by(task_id=task_id).first()
+            if existing:
+                if existing.tenant_id != tenant_id:
+                    raise ValueError("task_id tenant mismatch")
+
+                if existing.status == 'failed':
+                    existing.status = 'running'
+                    existing.error_message = None
+                    existing.started_at = datetime.utcnow()
+                    existing.completed_at = None
+                    db.session.commit()
+
+                return existing
+
         # 获取下一轮编号
         last_task = cls.query.filter_by(tenant_id=tenant_id).order_by(cls.round.desc()).first()
         next_round = (last_task.round + 1) if last_task else 1
@@ -159,6 +173,7 @@ class LearningTask(db.Model):
 
     def to_report(self):
         """生成报告数据"""
+        result = self.result if isinstance(self.result, dict) else {}
         return {
             'task_id': self.id,
             'round': self.round,
@@ -171,6 +186,7 @@ class LearningTask(db.Model):
             'processing_time': round(self.processing_time, 2) if self.processing_time else 0,
             'issues_stats': self.issues_stats,
             'scene_stats': self.scene_stats,
+            'guardrail_summary': result.get('guardrail_summary') or {},
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'completed_at': self.completed_at.isoformat() if self.completed_at else None
         }

@@ -1,5 +1,6 @@
 # extensions.py
 import os
+import atexit
 import redis
 from flask_sqlalchemy import SQLAlchemy
 from flask_caching import Cache
@@ -16,43 +17,85 @@ db = SQLAlchemy()
 cache = Cache()
 
 # ================================
-# Redis
+# Redis - 直接初始化，不等待 app
 # ================================
-redis_client = None
+class RedisClientProxy:
+    """A stable proxy object so `from extensions import redis_client` stays valid."""
+
+    def __init__(self):
+        self._client = None
+
+    def set_client(self, client):
+        self._client = client
+
+    def get_client(self):
+        return self._client
+
+    def __bool__(self):
+        return self._client is not None
+
+    def __getattr__(self, name):
+        client = self._client
+        if client is None:
+            raise AttributeError(f"Redis client is not initialized: {name}")
+        return getattr(client, name)
+
+
+redis_client = RedisClientProxy()
+
+
+def _close_redis_client_on_exit():
+    client = redis_client.get_client()
+    if not client:
+        return
+    try:
+        client.close()
+    except Exception:
+        pass
+
+
+atexit.register(_close_redis_client_on_exit)
 
 
 def init_redis(app):
     """
-    初始化 Redis
+    初始化 Redis (备用)
     """
-    global redis_client
+    if app.config.get("TESTING") and os.getenv("ENABLE_REDIS_IN_TESTS", "0") != "1":
+        redis_client.set_client(None)
+        print("ℹ️ Skip Redis init in testing mode")
+        return
 
+    # 如果已经有连接，直接返回
+    if redis_client:
+        try:
+            redis_client.ping()
+            print("✅ Redis already connected")
+            return
+        except:
+            redis_client.set_client(None)
+    
     try:
         redis_url = app.config.get("REDIS_URL")
+        print(f"🔍 init_redis called, URL: {redis_url}")
         
-        # 添加更多配置参数，确保连接稳定
-        redis_client = redis.Redis.from_url(
+        if not redis_url:
+            redis_url = os.getenv("REDIS_URL", "redis://172.21.0.3:6379/0")
+        
+        client = redis.Redis.from_url(
             redis_url,
             decode_responses=True,
-            socket_connect_timeout=5,  # 连接超时
-            socket_timeout=5,           # 读写超时
-            retry_on_timeout=True,       # 超时重试
-            health_check_interval=30     # 健康检查间隔
+            socket_connect_timeout=5,
+            socket_timeout=5,
+            retry_on_timeout=True,
+            health_check_interval=30
         )
-
-        # 测试连接
-        redis_client.ping()
+        client.ping()
+        redis_client.set_client(client)
         print("✅ Redis connected successfully")
-        
-        # 测试 setex 方法是否存在
-        if hasattr(redis_client, 'setex'):
-            print("✅ Redis setex method available")
-        else:
-            print("⚠️  Redis setex method not found, will use fallback")
-
     except Exception as e:
         print(f"❌ Redis connection failed: {e}")
-        redis_client = None
+        redis_client.set_client(None)
 
 
 # ================================

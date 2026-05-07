@@ -1,3 +1,4 @@
+# api/v1/tenant_stats.py
 """
 租户统计API
 租户只能查看自己租户的统计数据
@@ -34,71 +35,190 @@ def error(message, code=400):
 
 @bp.route("/stats", methods=["GET"])
 @require_auth
-@swag_from({
-    "tags": ["Tenant Stats"],
-    "summary": "获取租户概览统计"
-})
 def get_stats():
     """
-    获取租户自己的概览统计
+    获取租户/客服/管理员的概览统计
     """
     try:
-        tenant_id = g.tenant_id
+        user_type = g.user_type
+        tenant_id = g.tenant_id if hasattr(g, 'tenant_id') else None
+        agent_id = g.agent_id if hasattr(g, 'agent_id') else None
         
         # 今日开始时间
         today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        # 本月开始时间
+        month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         
-        # 今日会话
-        today_conversations = Conversation.query.filter(
-            Conversation.tenant_id == tenant_id,
-            Conversation.created_at >= today_start
+        # 根据用户类型构建查询条件
+        if user_type == 'agent':
+            # 客服：只看自己的数据
+            conv_filter = Conversation.tenant_id == tenant_id
+            conv_filter = conv_filter & (Conversation.agent_id == agent_id)
+            msg_filter = Conversation.tenant_id == tenant_id
+            msg_filter = msg_filter & (Conversation.agent_id == agent_id)
+        elif user_type == 'tenant':
+            # 租户：看自己租户下所有客服的数据
+            conv_filter = Conversation.tenant_id == tenant_id
+            msg_filter = Conversation.tenant_id == tenant_id
+        elif user_type == 'admin':
+            # 管理员：看所有租户的数据
+            conv_filter = True
+            msg_filter = True
+        else:
+            conv_filter = Conversation.tenant_id == tenant_id
+            msg_filter = Conversation.tenant_id == tenant_id
+        
+        # 1. 今日咨询用户数（今天有发送消息的用户，去重）
+        today_users = db.session.query(
+            func.count(func.distinct(Conversation.user_id))
+        ).filter(
+            conv_filter,
+            Conversation.last_message_time >= today_start
+        ).scalar() or 0
+        
+        # 2. 等待人工数（pending状态的会话）
+        pending_conversations = Conversation.query.filter(
+            conv_filter,
+            Conversation.status == 'pending'
         ).count()
-
-        # 等待人工（pending状态的会话）
-        pending_conversations = Conversation.query.filter_by(
-            tenant_id=tenant_id,
-            status='pending'
-        ).count()
-
-        # AI回复数量（最近7天）
-        week_start = datetime.utcnow() - timedelta(days=7)
-        ai_replies = Message.query.join(Conversation).filter(
-            Conversation.tenant_id == tenant_id,
+        
+        # 3. 今日AI回复数（今天的AI消息）
+        ai_replies_today = Message.query.join(Conversation).filter(
+            msg_filter,
             Message.direction == 'agent',
             Message.sender_id == 'ai',
-            Message.created_at >= week_start
+            Message.created_at >= today_start
         ).count()
-
-        # 总会话数
-        total_conversations = Conversation.query.filter_by(tenant_id=tenant_id).count()
         
-        # 总用户数
-        total_users = User.query.filter_by(tenant_id=tenant_id).count()
+        # 4. 本月会话数
+        month_conversations = Conversation.query.filter(
+            conv_filter,
+            Conversation.created_at >= month_start
+        ).count()
         
-        # 在线客服数
-        online_agents = Agent.query.filter_by(tenant_id=tenant_id, status=1).count()
+        # 5. 总用户数（租户下所有用户）
+        if user_type == 'admin':
+            total_users = User.query.count()
+        else:
+            total_users = User.query.filter_by(tenant_id=tenant_id).count()
         
-        # 平均响应时间
+        # 6. 平均响应时间（秒）
         avg_response = db.session.query(
             func.avg(Conversation.response_time)
         ).filter(
-            Conversation.tenant_id == tenant_id,
+            conv_filter,
             Conversation.response_time.isnot(None)
         ).scalar() or 0
+        avg_response_seconds = round(avg_response / 1000, 2) if avg_response else 0
 
         return success({
-            "today_conversations": today_conversations,
+            "today_users": today_users,
             "pending_conversations": pending_conversations,
-            "ai_replies_week": ai_replies,
-            "total_conversations": total_conversations,
+            "ai_replies_today": ai_replies_today,
+            "month_conversations": month_conversations,
             "total_users": total_users,
-            "online_agents": online_agents,
-            "avg_response_time": round(avg_response / 1000, 2) if avg_response else 0
+            "avg_response_time": avg_response_seconds
         })
 
     except Exception as e:
         current_app.logger.error(f"获取租户统计失败: {str(e)}")
         return error("get_stats_failed", 500)
+
+
+@bp.route("/stats/daily", methods=["GET"])
+@require_auth
+def get_daily_stats():
+    """
+    获取每日统计数据（支持日期范围）
+    """
+    try:
+        user_type = g.user_type
+        tenant_id = g.tenant_id if hasattr(g, 'tenant_id') else None
+        agent_id = g.agent_id if hasattr(g, 'agent_id') else None
+        
+        # 获取日期参数
+        start_date = request.args.get("start_date")
+        end_date = request.args.get("end_date")
+        
+        if start_date and end_date:
+            try:
+                start = datetime.strptime(start_date, "%Y-%m-%d")
+                end = datetime.strptime(end_date, "%Y-%m-%d")
+            except ValueError:
+                return error("日期格式错误，应为 YYYY-MM-DD", 400)
+        else:
+            end = datetime.utcnow()
+            start = end - timedelta(days=6)
+        
+        # 根据用户类型构建查询条件
+        if user_type == 'agent':
+            conv_filter = Conversation.tenant_id == tenant_id
+            conv_filter = conv_filter & (Conversation.agent_id == agent_id)
+        elif user_type == 'tenant':
+            conv_filter = Conversation.tenant_id == tenant_id
+        else:
+            conv_filter = True
+        
+        # 获取每日统计数据
+        daily_stats = []
+        current_date = start
+        while current_date <= end:
+            day_start = datetime.combine(current_date, datetime.min.time())
+            day_end = datetime.combine(current_date + timedelta(days=1), datetime.min.time())
+            
+            # 会话数
+            conversations = Conversation.query.filter(
+                conv_filter,
+                Conversation.created_at >= day_start,
+                Conversation.created_at < day_end
+            ).count()
+            
+            # 消息数
+            messages = Message.query.join(Conversation).filter(
+                conv_filter,
+                Message.created_at >= day_start,
+                Message.created_at < day_end
+            ).count()
+            
+            # 平均响应时间
+            avg_response = db.session.query(
+                func.avg(Conversation.response_time)
+            ).filter(
+                conv_filter,
+                Conversation.created_at >= day_start,
+                Conversation.created_at < day_end,
+                Conversation.response_time.isnot(None)
+            ).scalar() or 0
+            
+            # 满意度
+            satisfaction = db.session.query(
+                func.avg(Conversation.user_rating)
+            ).filter(
+                conv_filter,
+                Conversation.created_at >= day_start,
+                Conversation.created_at < day_end,
+                Conversation.user_rating.isnot(None)
+            ).scalar() or 0
+            
+            daily_stats.append({
+                "date": current_date.strftime("%Y-%m-%d"),
+                "conversations": conversations,
+                "messages": messages,
+                "avgResponseTime": round(avg_response / 1000, 2) if avg_response else 0,
+                "satisfaction": round(satisfaction, 2) if satisfaction else 0
+            })
+            
+            current_date += timedelta(days=1)
+        
+        return success({
+            "start_date": start.strftime("%Y-%m-%d"),
+            "end_date": end.strftime("%Y-%m-%d"),
+            "daily": daily_stats
+        })
+
+    except Exception as e:
+        current_app.logger.error(f"获取每日统计失败: {str(e)}")
+        return error("get_daily_stats_failed", 500)
 
 
 @bp.route("/performance", methods=["GET"])
@@ -114,7 +234,6 @@ def get_performance():
     try:
         tenant_id = g.tenant_id
         
-        # 会话查询
         conversation_query = Conversation.query.filter_by(tenant_id=tenant_id)
 
         # 平均响应时间（毫秒）
@@ -144,7 +263,7 @@ def get_performance():
         satisfaction_rate = (satisfied / total * 100) if total > 0 else 0
 
         return success({
-            "avg_response_time": round(avg_response / 1000, 2),  # 转换为秒
+            "avg_response_time": round(avg_response / 1000, 2),
             "resolution_rate": round(resolution_rate, 2),
             "human_rate": round(human_rate, 2),
             "avg_rating": round(avg_rating, 2),

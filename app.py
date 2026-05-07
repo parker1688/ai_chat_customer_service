@@ -6,7 +6,10 @@ from flask import Flask, jsonify
 from sqlalchemy.orm import configure_mappers
 
 from config import Config
-from extensions import db, cache, init_celery, init_redis
+from config.development import DevelopmentConfig
+from config.testing import TestingConfig
+from config.production import ProductionConfig
+from extensions import db, cache, init_celery, init_redis, redis_client
 from flask_migrate import Migrate
 
 from middleware.request_id import init_request_id
@@ -14,22 +17,95 @@ from middleware.logging import init_logging
 from middleware.cors import init_cors
 from core.metrics import init_metrics
 
-# 注释掉 WebSocket 导入
-# from websocket import init_socketio, socketio
+# WebSocket 导入
+from websocket import init_socketio, socketio
 
 
 # 创建Migrate实例
 migrate = Migrate()
 
 
-def create_app():
+class V1ApiAliasMiddleware:
+    """将旧版 /v1/* 路径透明映射到 /api/v1/*，保留 /v1/auth/* 原有行为。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        if path.startswith("/v1/") and not path.startswith("/v1/auth/"):
+            environ["PATH_INFO"] = "/api" + path
+        return self.app(environ, start_response)
+
+
+def _is_enabled(value):
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _apply_legacy_schema_patches(app):
+    """Apply legacy startup schema patches only when explicitly enabled."""
+    if not _is_enabled(os.getenv("ENABLE_STARTUP_SCHEMA_PATCHES", "false")):
+        app.logger.info("Startup schema patches disabled")
+        return
+
+    # 自动补全新增列（兼容已有 SQLite dev.db，不影响生产 PostgreSQL）
+    try:
+        with db.engine.connect() as conn:
+            conn.execute(db.text(
+                "ALTER TABLE welcome_messages ADD COLUMN message_type VARCHAR(20) DEFAULT 'text'"
+            ))
+            conn.commit()
+    except Exception:
+        pass  # 列已存在时忽略
+
+    # 兼容历史库：将 agents.avatar 从 varchar(255) 升级为 TEXT
+    try:
+        with db.engine.connect() as conn:
+            conn.execute(db.text(
+                "ALTER TABLE agents ALTER COLUMN avatar TYPE TEXT"
+            ))
+            conn.commit()
+    except Exception:
+        pass  # 非 PostgreSQL 或列已是 TEXT 时忽略
+
+    # 兼容历史库：给 user_tokens 增加 welcomed_at（欢迎语去重标记）
+    try:
+        with db.engine.connect() as conn:
+            conn.execute(db.text(
+                "ALTER TABLE user_tokens ADD COLUMN welcomed_at TIMESTAMP"
+            ))
+            conn.commit()
+    except Exception:
+        pass  # 列已存在时忽略
+
+
+def create_app(config_name=None):
     """
     Flask应用工厂
     """
     app = Flask(__name__)
+    app.wsgi_app = V1ApiAliasMiddleware(app.wsgi_app)
 
     # 加载配置
-    app.config.from_object(Config)
+    config_map = {
+        "development": DevelopmentConfig,
+        "testing": TestingConfig,
+        "production": ProductionConfig,
+    }
+    if config_name:
+        app.config.from_object(config_map.get(config_name, Config))
+    else:
+        app.config.from_object(Config)
+
+    # ── 安全基线校验（生产环境强制） ──────────────────────
+    if not app.config.get("TESTING") and not app.config.get("DEBUG"):
+        _secret = app.config.get("SECRET_KEY", "")
+        _insecure_defaults = {"change-this-secret-key", "dev-secret-key", "secret", ""}
+        if not _secret or _secret in _insecure_defaults:
+            raise RuntimeError(
+                "SECRET_KEY 未设置或使用了不安全的默认值。"
+                "请在环境变量中设置强随机密钥（建议 32+ 字节）。"
+            )
 
     # ==============================
     # 初始化扩展
@@ -55,13 +131,16 @@ def create_app():
         
         # 强制配置所有映射器
         configure_mappers()
-        
-        # 打印确认信息
-        print("✅ 所有模型已加载")
-        print(f"   - User.tokens: {hasattr(User, 'tokens')}")
-        print(f"   - Conversation.tokens: {hasattr(Conversation, 'tokens')}")
-        print(f"   - UserToken.user: {hasattr(UserToken, 'user')}")
-        print(f"   - UserToken.conversation: {hasattr(UserToken, 'conversation')}")
+
+        _apply_legacy_schema_patches(app)
+
+        # 仅在调试模式下输出模型关系检查信息
+        if app.config.get("DEBUG", False):
+            print("✅ 所有模型已加载")
+            print(f"   - User.tokens: {hasattr(User, 'tokens')}")
+            print(f"   - Conversation.tokens: {hasattr(Conversation, 'tokens')}")
+            print(f"   - UserToken.user: {hasattr(UserToken, 'user')}")
+            print(f"   - UserToken.conversation: {hasattr(UserToken, 'conversation')}")
 
     cache.init_app(app)
 
@@ -108,46 +187,47 @@ def create_app():
     # 添加调试路由
     # ==============================
 
-    register_debug_routes(app)
+    if app.config.get("DEBUG", False):
+        register_debug_routes(app)
 
     # ==============================
-    # 打印所有路由（用于调试）
+    # 打印所有路由（仅调试模式）
     # ==============================
-    
-    print("\n" + "="*80)
-    print("📋 已注册的所有路由：")
-    print("="*80)
-    
-    routes = []
-    for rule in app.url_map.iter_rules():
-        if rule.endpoint != 'static':
-            methods = ','.join(sorted(rule.methods - {'HEAD', 'OPTIONS'}))
-            routes.append((str(rule), methods))
-    
-    routes.sort(key=lambda x: x[0])
-    
-    system_routes = []
-    for rule, methods in routes:
-        print(f"{rule:<60} -> {methods}")
-        if 'system' in rule or 'config' in rule:
-            system_routes.append((rule, methods))
-    
-    print("="*80)
-    
-    # 专门打印 system 相关路由
-    if system_routes:
-        print("\n🔍 系统配置相关路由：")
-        for rule, methods in system_routes:
-            print(f"   {rule:<60} -> {methods}")
-    else:
-        print("\n❌ 没有找到任何系统配置相关的路由！")
-    
-    print("="*80 + "\n")
+    if app.config.get("DEBUG", False):
+        print("\n" + "="*80)
+        print("📋 已注册的所有路由：")
+        print("="*80)
+
+        routes = []
+        for rule in app.url_map.iter_rules():
+            if rule.endpoint != 'static':
+                methods = ','.join(sorted(rule.methods - {'HEAD', 'OPTIONS'}))
+                routes.append((str(rule), methods))
+
+        routes.sort(key=lambda x: x[0])
+
+        system_routes = []
+        for rule, methods in routes:
+            print(f"{rule:<60} -> {methods}")
+            if 'system' in rule or 'config' in rule:
+                system_routes.append((rule, methods))
+
+        print("="*80)
+
+        # 专门打印 system 相关路由
+        if system_routes:
+            print("\n🔍 系统配置相关路由：")
+            for rule, methods in system_routes:
+                print(f"   {rule:<60} -> {methods}")
+        else:
+            print("\n❌ 没有找到任何系统配置相关的路由！")
+
+        print("="*80 + "\n")
 
     # ==============================
-    # 初始化 WebSocket - 注释掉
+    # 初始化 WebSocket
     # ==============================
-    # init_socketio(app)
+    init_socketio(app)
 
     return app
 
@@ -215,24 +295,15 @@ def register_blueprints(app):
     """注册所有API蓝图"""
     try:
         # ====================
-        # v1 API
+        # v1 API - 使用主蓝图
         # ====================
-        from api.v1 import chat, auth, stats, tenant, user_chat, user_auth
-        from api.v1 import tenant_users, tenant_agents, tenant_stats, tenant_billing
-
-        # 注册 v1 蓝图
-        app.register_blueprint(chat.bp, url_prefix="/api/v1")
-        app.register_blueprint(auth.bp, url_prefix="/api/v1")
-        app.register_blueprint(stats.bp, url_prefix="/api/v1")
-        app.register_blueprint(tenant.bp)                    # 租户基础接口
-        app.register_blueprint(user_chat.bp)                  # 用户聊天接口
-        app.register_blueprint(user_auth.bp)                  # 用户认证接口
-        app.register_blueprint(tenant_users.bp)               # 租户用户管理
-        app.register_blueprint(tenant_agents.bp)              # 租户客服管理
-        app.register_blueprint(tenant_stats.bp)               # 租户统计
-        app.register_blueprint(tenant_billing.bp)             # 租户账单
-
-        print("✅ v1 API blueprints registered")
+        from api.v1 import api_v1
+        
+        # 注册 v1 主蓝图
+        app.register_blueprint(api_v1)
+        
+        if app.config.get("DEBUG", False):
+            print("✅ v1 API blueprints registered (via api_v1)")
 
         # ====================
         # admin API
@@ -240,13 +311,13 @@ def register_blueprints(app):
         from api.admin import (
             users, tenants, agents, knowledge, stats as admin_stats,
             conversations, admins, billing, ai_config, logs,
-            logout, me, system, learning, test  # 添加 test 蓝图
+            logout, me, system, learning, test, payment_config, integration_docs, tenant_strategy
         )
         
         # ====================
         # 角色权限 API
         # ====================
-        from api.admin import roles, permissions  # 新增角色权限蓝图
+        from api.admin import roles, permissions
 
         app.register_blueprint(users.bp)
         app.register_blueprint(tenants.bp)
@@ -261,53 +332,47 @@ def register_blueprints(app):
         app.register_blueprint(logout.bp)
         app.register_blueprint(me.bp)
         app.register_blueprint(system.bp)
-        app.register_blueprint(learning.bp)  # 学习系统蓝图
-        app.register_blueprint(test.bp)       # 测试蓝图
+        app.register_blueprint(learning.bp)
+        app.register_blueprint(test.bp)
+        app.register_blueprint(payment_config.bp)
+        app.register_blueprint(integration_docs.bp)
+        app.register_blueprint(tenant_strategy.bp)
         
         # 注册角色权限蓝图
-        app.register_blueprint(roles.bp)        # 角色管理
-        app.register_blueprint(permissions.bp)  # 权限管理
+        app.register_blueprint(roles.bp)
+        app.register_blueprint(permissions.bp)
 
-        print("✅ Admin API blueprints registered")
+        if app.config.get("DEBUG", False):
+            print("✅ Admin API blueprints registered")
 
-        # 打印注册成功的蓝图列表
-        print("\n📦 已注册的Admin蓝图:")
-        print("   ├─ users        -> /api/admin/users/*")
-        print("   ├─ tenants      -> /api/admin/tenants/*")
-        print("   ├─ agents       -> /api/admin/agents/*")
-        print("   ├─ knowledge    -> /api/admin/knowledge/*")
-        print("   ├─ stats        -> /api/admin/stats/*")
-        print("   ├─ conversations -> /api/admin/conversations/*")
-        print("   ├─ admins       -> /api/admin/admins/*")
-        print("   ├─ billing      -> /api/admin/billing/*")
-        print("   ├─ ai_config    -> /api/admin/ai/*")
-        print("   ├─ logs         -> /api/admin/logs/*")
-        print("   ├─ logout       -> /api/admin/logout/*")
-        print("   ├─ me           -> /api/admin/me/*")
-        print("   ├─ system       -> /api/admin/system/*")
-        print("   ├─ learning     -> /api/admin/learning/*")
-        print("   ├─ test         -> /api/admin/test/*")
-        print("   ├─ roles        -> /api/admin/roles/*")      # 新增角色管理
-        print("   └─ permissions  -> /api/admin/permissions/*") # 新增权限管理
-        
-        print("\n📦 已注册的v1 API蓝图:")
-        print("   ├─ chat         -> /api/v1/chat/*")
-        print("   ├─ auth         -> /api/v1/auth/*")
-        print("   ├─ stats        -> /api/v1/stats/*")
-        print("   ├─ tenant       -> /api/v1/tenant/*")
-        print("   ├─ user_chat    -> /api/v1/chat/*")
-        print("   ├─ user_auth    -> /api/v1/auth/user/*")
-        print("   ├─ tenant_users -> /api/v1/tenant/users/*")
-        print("   ├─ tenant_agents -> /api/v1/tenant/agents/*")
-        print("   ├─ tenant_stats -> /api/v1/tenant/stats/*")
-        print("   └─ tenant_billing -> /api/v1/tenant/billing/*")
+            # 打印注册成功的蓝图列表
+            print("\n📦 已注册的Admin蓝图:")
+            print("   ├─ users        -> /api/admin/users/*")
+            print("   ├─ tenants      -> /api/admin/tenants/*")
+            print("   ├─ agents       -> /api/admin/agents/*")
+            print("   ├─ knowledge    -> /api/admin/knowledge/*")
+            print("   ├─ stats        -> /api/admin/stats/*")
+            print("   ├─ conversations -> /api/admin/conversations/*")
+            print("   ├─ admins       -> /api/admin/admins/*")
+            print("   ├─ billing      -> /api/admin/billing/*")
+            print("   ├─ ai_config    -> /api/admin/ai/*")
+            print("   ├─ logs         -> /api/admin/logs/*")
+            print("   ├─ logout       -> /api/admin/logout/*")
+            print("   ├─ me           -> /api/admin/me/*")
+            print("   ├─ system       -> /api/admin/system/*")
+            print("   ├─ learning     -> /api/admin/learning/*")
+            print("   ├─ test         -> /api/admin/test/*")
+            print("   ├─ payment      -> /api/admin/payment/config/*")
+            print("   ├─ integration_docs -> /api/admin/integration-docs/*")
+            print("   ├─ roles        -> /api/admin/roles/*")
+            print("   └─ permissions  -> /api/admin/permissions/*")
 
     except ImportError as e:
-        print(f"\n❌ Blueprint import failed: {str(e)}")
-        traceback.print_exc()
+        app.logger.exception("Blueprint import failed")
+        raise RuntimeError("Blueprint import failed") from e
     except Exception as e:
-        print(f"\n❌ Blueprint registration failed: {str(e)}")
-        traceback.print_exc()
+        app.logger.exception("Blueprint registration failed")
+        raise RuntimeError("Blueprint registration failed") from e
 
 
 # ==============================
@@ -364,6 +429,34 @@ def register_health_check(app):
             "version": "1.0.0"
         })
 
+    @app.route("/health/ready", methods=["GET"])
+    def readiness():
+        db_ok = True
+        redis_ok = False
+
+        try:
+            db.session.execute(db.text("SELECT 1"))
+        except Exception:
+            db_ok = False
+
+        try:
+            if redis_client:
+                redis_client.ping()
+                redis_ok = True
+        except Exception:
+            redis_ok = False
+
+        status = "ready" if db_ok else "not_ready"
+        http_code = 200 if db_ok else 503
+
+        return jsonify({
+            "status": status,
+            "dependencies": {
+                "db": db_ok,
+                "redis": redis_ok
+            }
+        }), http_code
+
 
 # ==============================
 # 本地启动
@@ -372,18 +465,11 @@ def register_health_check(app):
 if __name__ == "__main__":
     app = create_app()
     
-    # 使用普通 Flask 运行，不用 socketio
-    app.run(
+    # 使用 socketio 运行以支持 WebSocket
+    socketio.run(
+        app,
         host="0.0.0.0",
-        port=int(os.getenv("PORT", 5000)),
-        debug=app.config.get("DEBUG", False)
+        port=int(os.getenv("PORT", 5001)),
+        debug=app.config.get("DEBUG", False),
+        allow_unsafe_werkzeug=True
     )
-    
-    # 注释掉原来的 socketio.run
-    # socketio.run(
-    #     app,
-    #     host="0.0.0.0",
-    #     port=int(os.getenv("PORT", 5000)),
-    #     debug=app.config.get("DEBUG", False),
-    #     allow_unsafe_werkzeug=True
-    # )

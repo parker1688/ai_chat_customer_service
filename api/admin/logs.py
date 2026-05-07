@@ -39,6 +39,7 @@ def get_login_logs():
         per_page = int(request.args.get("per_page", 20))
         username = request.args.get("username")
         status = request.args.get("status")
+        request_id = request.args.get("request_id")
         
         # 日期范围
         start_date = request.args.get("start_date")
@@ -55,7 +56,8 @@ def get_login_logs():
             username=username,
             status=status,
             start_date=start_date,
-            end_date=end_date
+            end_date=end_date,
+            request_id=request_id
         )
 
         return success(result)
@@ -134,6 +136,7 @@ def get_operation_logs():
         action = request.args.get("action")
         resource_type = request.args.get("resource_type")
         status = request.args.get("status")
+        request_id = request.args.get("request_id")
         
         # 日期范围
         start_date = request.args.get("start_date")
@@ -153,7 +156,8 @@ def get_operation_logs():
             resource_type=resource_type,
             status=status,
             start_date=start_date,
-            end_date=end_date
+            end_date=end_date,
+            request_id=request_id
         )
 
         return success(result)

@@ -5,9 +5,10 @@
 import uuid
 import secrets
 from datetime import datetime
-from werkzeug.security import generate_password_hash
+from werkzeug.security import generate_password_hash, check_password_hash
 
 from sqlalchemy import or_
+from utils.logger import logger
 
 from extensions import db, redis_client
 from models import Tenant, OperationLog, Role
@@ -64,49 +65,99 @@ class TenantService:
             
         return tenant
 
+    # Lua 脚本：原子地执行 check + incr，避免 check 与 consume 之间的竞态
+    # 参数: KEYS[1]=quota_key, ARGV[1]=cost, ARGV[2]=daily_quota, ARGV[3]=ttl(s)
+    # 返回: 1 = 成功消耗；0 = 超限
+    _QUOTA_LUA = """
+local current = tonumber(redis.call('GET', KEYS[1]) or 0)
+local cost    = tonumber(ARGV[1])
+local limit   = tonumber(ARGV[2])
+local ttl     = tonumber(ARGV[3])
+if current + cost > limit then
+    return 0
+end
+local new_val = redis.call('INCRBY', KEYS[1], cost)
+if new_val == cost then
+    redis.call('EXPIRE', KEYS[1], ttl)
+end
+return 1
+"""
+
     # =========================
-    # 配额检查
+    # 配额检查（原子版）
     # =========================
 
     def check_quota(self, tenant_id: int, cost: int = 1):
-        tenant = self.get_tenant(tenant_id)
+        """
+        检查租户配额（仅查询，不消耗）
 
-        if not tenant:
-            return False
+        Returns:
+            bool: 是否有足够配额
+        """
+        try:
+            tenant = self.get_tenant(tenant_id)
+            if not tenant:
+                return True  # 租户不存在时允许通过
 
-        key = f"tenant:quota:{tenant_id}:{datetime.utcnow().date()}"
+            if redis_client is None:
+                logger.warning("Redis client is None, skipping quota check")
+                return True
 
-        used = redis_client.get(key)
-        used = int(used) if used else 0
+            key = f"tenant:quota:{tenant_id}:{datetime.utcnow().date()}"
+            used = redis_client.get(key)
+            used = int(used) if used else 0
 
-        if used + cost > tenant.daily_quota:
-            return False
+            return used + cost <= tenant.daily_quota
 
-        return True
+        except Exception as e:
+            logger.error(f"配额检查失败: {e}")
+            return True  # 出错时允许通过
 
     # =========================
-    # 消耗配额
+    # 消耗配额（原子版）
     # =========================
 
     def consume_quota(self, tenant_id: int, tokens: int, cost: int):
-        key = f"tenant:quota:{tenant_id}:{datetime.utcnow().date()}"
+        """
+        消耗配额（原子 check + incr，消除竞态）
 
-        redis_client.client.incrby(key, int(cost * 1000))
-        redis_client.client.expire(key, 86400)
+        Returns:
+            bool: True=消耗成功；False=超限被拒
+        """
+        try:
+            if redis_client is None:
+                logger.warning("Redis client is None, skipping quota consumption")
+                return True
 
-        tenant = self.get_tenant(tenant_id)
+            tenant = self.get_tenant(tenant_id)
+            if not tenant:
+                return True
 
-        if tenant.billing_type == "postpaid":
-            tenant.balance -= cost
+            key = f"tenant:quota:{tenant_id}:{datetime.utcnow().date()}"
+            result = redis_client.eval(
+                self._QUOTA_LUA, 1, key,
+                int(cost), int(tenant.daily_quota), 86400
+            )
+            if result == 0:
+                logger.warning(f"租户 {tenant_id} 配额超限，本次消耗 {cost} 被拒")
+                return False
 
-        db.session.commit()
+            if tenant.billing_type == "postpaid":
+                tenant.balance -= cost
+                db.session.commit()
+
+            return True
+
+        except Exception as e:
+            logger.error(f"消耗配额失败: {e}")
+            return True
 
     # =========================
     # 获取租户
     # =========================
 
     def get_tenant(self, tenant_id: int):
-        return Tenant.query.get(tenant_id)
+        return db.session.get(Tenant, tenant_id)
 
     # =========================
     # 根据用户名获取租户
@@ -162,7 +213,7 @@ class TenantService:
             api_ip_whitelist=data.get("api_ip_whitelist"),
             username=data.get("username"),
             password_hash=password_hash,
-            role_id=data.get("role_id"),
+            role_id=data.get("role_id", 2),
             # 原有字段
             plan_type=data.get("plan_type", "free"),
             daily_quota=data.get("daily_quota", 1000),
@@ -269,7 +320,7 @@ class TenantService:
         if not tenant:
             return None
             
-        if not tenant.check_password(password):
+        if not check_password_hash(tenant.password_hash, password):
             return None
             
         if tenant.status != 1:
@@ -354,7 +405,7 @@ class TenantService:
         try:
             return Role.query.all()
         except Exception as e:
-            print(f"获取角色列表异常: {e}")
+            logger.warning(f"获取角色列表异常: {e}")
             return []
 
     # =========================
@@ -379,7 +430,7 @@ class TenantService:
 
         for tenant in tenants:
             key = f"tenant:quota:{tenant.id}:{datetime.utcnow().date()}"
-            used = redis_client.get(key)
+            used = redis_client.get(key) if redis_client else None
             used = int(used) if used else 0
 
             if used / tenant.daily_quota >= threshold:
@@ -406,12 +457,28 @@ class TenantService:
     # =========================
 
     def _log(self, admin_id, action, target_type, target_id, details):
-        log = OperationLog(
-            admin_id=admin_id,
-            action=action,
-            target_type=target_type,
-            target_id=target_id,
-            details=details
-        )
-        db.session.add(log)
-        db.session.commit()
+        from flask import g
+        try:
+            import json
+            # 限制detail数据大小
+            detail_str = json.dumps(details, ensure_ascii=False)
+            if len(detail_str) > 10000:
+                detail_str = detail_str[:10000] + "...(truncated)"
+                details = json.loads(detail_str)
+            
+            log = OperationLog(
+                operator=g.get('admin_username') or 'system',
+                operator_type='admin',
+                operator_id=admin_id,
+                module='tenant',
+                action=action,
+                resource_type=target_type,
+                resource_id=target_id,
+                detail=details,
+                status='success'
+            )
+            db.session.add(log)
+            db.session.commit()
+        except Exception as e:
+            # 日志记录失败不影响主流程
+            logger.warning(f"记录操作日志失败: {e}")

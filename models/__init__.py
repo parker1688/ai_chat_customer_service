@@ -13,6 +13,7 @@ from .tenant import Tenant, TenantConfig
 from .admin import Admin
 from .agent import Agent, TenantAgentConfig
 from .user import User  # User 要在 Conversation 之前导入，因为 Conversation 依赖 User
+from .user_avatar_preset import UserAvatarPreset
 from .knowledge_base import KnowledgeBase
 from .knowledge_history import KnowledgeHistory  # 新增
 from .system_config import SystemConfig
@@ -31,6 +32,9 @@ from .permission import Permission
 # 最后导入依赖多个其他模型的模型
 from .user_token import UserToken  # UserToken 依赖 User 和 Conversation
 
+# 计费模型
+from .billing import PricePlan, TenantSubscription, UsageRecord, Invoice
+
 __all__ = [
     "db",
     
@@ -48,6 +52,7 @@ __all__ = [
     
     # user
     "User",
+    "UserAvatarPreset",
     
     # conversation
     "Conversation",

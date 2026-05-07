@@ -14,39 +14,11 @@ class UserAuthService:
         """
         获取或创建用户
         """
-        user_id = f"{openid}@{tenant_id}"
-        
-        user = User.query.filter_by(
+        return User.get_or_create(
             tenant_id=tenant_id,
-            user_id=user_id
-        ).first()
-        
-        if not user:
-            # 创建新用户
-            nickname = user_info.get('nickname') if user_info else openid
-            avatar = user_info.get('avatar') if user_info else None
-            
-            user = User(
-                tenant_id=tenant_id,
-                user_id=user_id,
-                original_user_id=openid,
-                nickname=nickname,
-                avatar=avatar,
-                extra_info=user_info or {},
-                first_seen=datetime.utcnow(),
-                last_seen=datetime.utcnow()
-            )
-            db.session.add(user)
-            db.session.flush()
-            
-            # 为新用户生成API Key
-            user.generate_api_key()
-        
-        # 更新最后访问时间
-        user.last_seen = datetime.utcnow()
-        user.is_online = True
-        
-        return user
+            original_user_id=openid,
+            user_info=user_info or {}
+        )
     
     def verify_api_key(self, tenant_id, api_key):
         """

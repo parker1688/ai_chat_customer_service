@@ -1,3 +1,4 @@
+#ai_chat_customer_service/config/base.py
 import os
 
 
@@ -86,12 +87,16 @@ class BaseConfig:
     # ===============================
     JWT_SECRET_KEY = os.getenv(
         "JWT_SECRET_KEY",
-        "jwt-secret-key"
+        "dev-secret-key-change-in-production"  # 修改：与 .env 保持一致
     )
 
     JWT_ACCESS_TOKEN_EXPIRES = int(
         os.getenv("JWT_EXPIRE", 3600)
     )
+
+    # JWT 分角色过期时间（秒）
+    JWT_TENANT_EXPIRE = int(os.getenv("JWT_TENANT_EXPIRE", 7200))   # 租户 token 2h
+    JWT_ADMIN_EXPIRE  = int(os.getenv("JWT_ADMIN_EXPIRE",  28800))  # 管理员 token 8h
 
     # ===============================
     # 日志配置
@@ -144,6 +149,41 @@ class BaseConfig:
         os.getenv("RATE_LIMIT_PER_MINUTE", 60)
     )
 
+    RATE_LIMIT_ENDPOINT_PER_MINUTE = int(
+        os.getenv("RATE_LIMIT_ENDPOINT_PER_MINUTE", 30)
+    )
+
+    # ===============================
+    # 统计接口缓存与查询预算
+    # ===============================
+    STATS_CACHE_TTL_SHORT = int(
+        os.getenv("STATS_CACHE_TTL_SHORT", 30)
+    )
+
+    STATS_CACHE_TTL_MEDIUM = int(
+        os.getenv("STATS_CACHE_TTL_MEDIUM", 120)
+    )
+
+    STATS_CACHE_TTL_REALTIME = int(
+        os.getenv("STATS_CACHE_TTL_REALTIME", 5)
+    )
+
+    STATS_QUERY_MAX_DAYS = int(
+        os.getenv("STATS_QUERY_MAX_DAYS", 90)
+    )
+
+    STATS_QUERY_MAX_LIMIT = int(
+        os.getenv("STATS_QUERY_MAX_LIMIT", 100)
+    )
+
+    STATS_QUERY_MAX_RANKING_LIMIT = int(
+        os.getenv("STATS_QUERY_MAX_RANKING_LIMIT", 50)
+    )
+
+    STATS_CACHE_OBSERVE_SAMPLE_RATE = float(
+        os.getenv("STATS_CACHE_OBSERVE_SAMPLE_RATE", 0.05)
+    )
+
     # ===============================
     # AI参数
     # ===============================
@@ -158,3 +198,51 @@ class BaseConfig:
     AI_TIMEOUT = int(
         os.getenv("AI_TIMEOUT", 10)
     )
+    
+
+    # ===============================
+    # AI 客服配置
+    # ===============================
+    # 知识库匹配阈值（分数高于此值直接返回知识库答案）
+    KNOWLEDGE_MATCH_THRESHOLD = float(os.getenv("KNOWLEDGE_MATCH_THRESHOLD", "0.8"))
+    
+    # 知识库搜索最低分数阈值
+    KNOWLEDGE_MIN_SCORE = float(os.getenv("KNOWLEDGE_MIN_SCORE", "0.6"))
+    
+    # AI 置信度阈值（低于此值考虑转人工）
+    AI_CONFIDENCE_THRESHOLD = float(os.getenv("AI_CONFIDENCE_THRESHOLD", "0.7"))
+    
+    # 转人工置信度阈值（低于此值强制转人工）
+    LOW_CONFIDENCE_THRESHOLD = float(os.getenv("LOW_CONFIDENCE_THRESHOLD", "0.5"))
+    
+    # 转人工关键词（逗号分隔）
+    HUMAN_TRANSFER_KEYWORDS = os.getenv("HUMAN_TRANSFER_KEYWORDS", "人工,客服,投诉,转接,真人,人工服务")
+    
+    # 每次对话消耗的配额
+    QUOTA_TOKENS_PER_CHAT = int(os.getenv("QUOTA_TOKENS_PER_CHAT", "50"))
+    QUOTA_COST_PER_CHAT = int(os.getenv("QUOTA_COST_PER_CHAT", "1"))
+    
+    # AI 回复缓存时间（秒）
+    AI_CACHE_TTL = int(os.getenv("AI_CACHE_TTL", "300"))
+
+    # ===============================
+    # 租户用户同步接口安全配置
+    # ===============================
+    TENANT_SYNC_REQUIRE_SIGNATURE = os.getenv("TENANT_SYNC_REQUIRE_SIGNATURE", "false").lower() == "true"
+    TENANT_SYNC_SIGN_SECRET = os.getenv("TENANT_SYNC_SIGN_SECRET", "")
+    TENANT_SYNC_TIMESTAMP_MAX_SKEW = int(os.getenv("TENANT_SYNC_TIMESTAMP_MAX_SKEW", "300"))
+    TENANT_SYNC_NONCE_TTL = int(os.getenv("TENANT_SYNC_NONCE_TTL", "300"))
+
+    # ===============================
+    # 资金问题规则引擎配置
+    # ===============================
+    FINANCE_RECHARGE_ESCALATE_MINUTES = int(os.getenv("FINANCE_RECHARGE_ESCALATE_MINUTES", "10"))
+    FINANCE_WITHDRAW_ESCALATE_MINUTES = int(os.getenv("FINANCE_WITHDRAW_ESCALATE_MINUTES", "10"))
+    FINANCE_REPEAT_INQUIRY_THRESHOLD = int(os.getenv("FINANCE_REPEAT_INQUIRY_THRESHOLD", "3"))
+    FINANCE_IDENTIFY_MAX_ROUNDS = int(os.getenv("FINANCE_IDENTIFY_MAX_ROUNDS", "3"))
+    FINANCE_MULTI_ORDER_LOOKBACK_MINUTES = int(os.getenv("FINANCE_MULTI_ORDER_LOOKBACK_MINUTES", "10"))
+    FINANCE_RECHARGE_KEYWORDS = os.getenv("FINANCE_RECHARGE_KEYWORDS", "充值,充钱,入金,上分")
+    FINANCE_WITHDRAW_KEYWORDS = os.getenv("FINANCE_WITHDRAW_KEYWORDS", "提现,提款,出金,下分")
+    FINANCE_PENDING_KEYWORDS = os.getenv("FINANCE_PENDING_KEYWORDS", "未到账,没到账,不到账,没到")
+    FINANCE_ACTIVITY_KEYWORDS = os.getenv("FINANCE_ACTIVITY_KEYWORDS", "活动,优惠,福利,返利,彩金,促销")
+    TENANT_STRATEGY_CACHE_TTL = int(os.getenv("TENANT_STRATEGY_CACHE_TTL", "60"))

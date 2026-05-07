@@ -130,6 +130,31 @@ resolution_rate = Gauge(
     ["tenant_id"]
 )
 
+chat_source_count = Counter(
+    "ai_customer_chat_source_total",
+    "Chat response source count",
+    ["source"]
+)
+
+rule_handler_hit_count = Counter(
+    "ai_customer_rule_handler_hits_total",
+    "Rule handler hit count",
+    ["tenant_id", "handler", "intent", "result_source"]
+)
+
+rule_handler_duration = Histogram(
+    "ai_customer_rule_handler_duration_seconds",
+    "Rule handler execution duration",
+    ["tenant_id", "handler", "intent"],
+    buckets=(0.001, 0.005, 0.01, 0.05, 0.1, 0.2, 0.5)
+)
+
+rule_handler_fallback_count = Counter(
+    "ai_customer_rule_handler_fallback_total",
+    "Rule handler fallback count",
+    ["tenant_id", "reason"]
+)
+
 # ==========================================
 # 请求中间件
 # ==========================================
@@ -267,6 +292,40 @@ def update_resolution_rate(tenant_id, rate):
     resolution_rate.labels(
         tenant_id
     ).set(rate)
+
+
+def record_chat_source(source):
+
+    chat_source_count.labels(
+        source or "unknown"
+    ).inc()
+
+
+def record_rule_handler_hit(tenant_id, handler, intent, result_source):
+
+    rule_handler_hit_count.labels(
+        tenant_id or "unknown",
+        handler or "unknown",
+        intent or "unknown",
+        result_source or "none"
+    ).inc()
+
+
+def record_rule_handler_duration(tenant_id, handler, intent, duration_seconds):
+
+    rule_handler_duration.labels(
+        tenant_id or "unknown",
+        handler or "unknown",
+        intent or "unknown"
+    ).observe(max(0.0, float(duration_seconds or 0.0)))
+
+
+def record_rule_handler_fallback(tenant_id, reason):
+
+    rule_handler_fallback_count.labels(
+        tenant_id or "unknown",
+        reason or "unknown"
+    ).inc()
 
 # ==========================================
 # Metrics Endpoint

@@ -41,9 +41,9 @@ class KnowledgeBase(db.Model):
     created_by = db.Column(db.Integer, db.ForeignKey('admins.id'))
     created_at = db.Column(
         db.DateTime,
-        server_default=db.func.now()
+        default=datetime.utcnow
     )
-    updated_at = db.Column(db.DateTime, onupdate=db.func.now)
+    updated_at = db.Column(db.DateTime, onupdate=datetime.utcnow)
 
     # 使用统计
     use_count = db.Column(db.Integer, default=0)  # 被使用次数

@@ -40,8 +40,8 @@ class Tenant(db.Model):
 
     # 联系信息
     contact_name = Column(String(50), nullable=False)
-    contact_email = Column(String(100), nullable=False)
-    contact_phone = Column(String(20), nullable=False)
+    contact_email = Column(String(100))
+    contact_phone = Column(String(20))
 
     # ========== 新增字段 ==========
     # 商户号（三方平台唯一标识）
@@ -54,8 +54,8 @@ class Tenant(db.Model):
     api_ip_whitelist = Column(Text)
     
     # 登录账号信息
-    username = Column(String(50), unique=True, nullable=False, index=True)
-    password_hash = Column(String(256), nullable=False)
+    username = Column(String(50), unique=True, index=True)
+    password_hash = Column(String(256))
     
     # 权限组
     role_id = Column(Integer, ForeignKey("roles.id"))
@@ -83,8 +83,8 @@ class Tenant(db.Model):
     balance = Column(Numeric(12, 2), default=0)
 
     # 时间
-    start_date = Column(Date, nullable=False)
-    end_date = Column(Date, nullable=False)
+    start_date = Column(Date)
+    end_date = Column(Date)
 
     remark = Column(Text)
 

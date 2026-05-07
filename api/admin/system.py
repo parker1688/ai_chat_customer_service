@@ -9,13 +9,21 @@ from flasgger import swag_from
 from middleware.auth import require_admin, require_permission
 from services.system_service import SystemService
 from models.system_config import SystemConfig
+from models.user_avatar_preset import UserAvatarPreset
 from datetime import datetime
 from extensions import db
+import base64
+import re
 import traceback
 import platform
 
 bp = Blueprint("admin_system", __name__, url_prefix="/api/admin/system")
 system_service = SystemService()
+
+ALLOWED_AVATAR_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
+MAX_AVATAR_BYTES = 1024 * 1024  # 1MB
+AVATAR_WIDTH = 256
+AVATAR_HEIGHT = 256
 
 
 def success(data=None):
@@ -31,6 +39,135 @@ def error(message, code=400):
         "code": code,
         "message": message
     }
+
+
+def _to_bool(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    return text in ("1", "true", "yes", "y", "on")
+
+
+def _validate_avatar_data_uri(avatar):
+    if not avatar:
+        return False, "avatar_required"
+
+    match = re.match(r"^data:(image/[a-zA-Z0-9+.-]+);base64,(.+)$", avatar, re.DOTALL)
+    if not match:
+        return False, "avatar_must_be_data_uri"
+
+    mime_type = match.group(1).strip().lower()
+    if mime_type not in ALLOWED_AVATAR_MIME_TYPES:
+        return False, "avatar_invalid_format_only_png_jpeg_webp"
+
+    base64_payload = re.sub(r"\s+", "", match.group(2) or "")
+    if not base64_payload:
+        return False, "avatar_invalid_base64"
+
+    # 估算解码后字节大小（避免 decode 全部内容）
+    estimated_bytes = len(base64_payload) * 3 // 4
+    if estimated_bytes > MAX_AVATAR_BYTES:
+        return False, "avatar_file_too_large_max_1mb"
+
+    try:
+        image_bytes = base64.b64decode(base64_payload, validate=True)
+    except Exception:
+        return False, "avatar_invalid_base64"
+
+    width, height = _extract_image_dimensions(image_bytes, mime_type)
+    if width != AVATAR_WIDTH or height != AVATAR_HEIGHT:
+        return False, "avatar_size_must_be_256x256"
+
+    return True, None
+
+
+def _extract_image_dimensions(image_bytes, mime_type):
+    if mime_type == "image/png":
+        return _extract_png_dimensions(image_bytes)
+    if mime_type == "image/jpeg":
+        return _extract_jpeg_dimensions(image_bytes)
+    if mime_type == "image/webp":
+        return _extract_webp_dimensions(image_bytes)
+    return None, None
+
+
+def _extract_png_dimensions(image_bytes):
+    if len(image_bytes) < 24:
+        return None, None
+    if image_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        return None, None
+    width = int.from_bytes(image_bytes[16:20], "big")
+    height = int.from_bytes(image_bytes[20:24], "big")
+    return width, height
+
+
+def _extract_jpeg_dimensions(image_bytes):
+    if len(image_bytes) < 4 or image_bytes[0:2] != b"\xFF\xD8":
+        return None, None
+
+    index = 2
+    sof_markers = {
+        0xC0, 0xC1, 0xC2, 0xC3,
+        0xC5, 0xC6, 0xC7,
+        0xC9, 0xCA, 0xCB,
+        0xCD, 0xCE, 0xCF,
+    }
+
+    while index + 8 < len(image_bytes):
+        if image_bytes[index] != 0xFF:
+            index += 1
+            continue
+
+        marker = image_bytes[index + 1]
+        index += 2
+
+        if marker in (0xD8, 0xD9):
+            continue
+
+        if index + 2 > len(image_bytes):
+            return None, None
+
+        segment_length = int.from_bytes(image_bytes[index:index + 2], "big")
+        if segment_length < 2 or index + segment_length > len(image_bytes):
+            return None, None
+
+        if marker in sof_markers and segment_length >= 7:
+            height = int.from_bytes(image_bytes[index + 3:index + 5], "big")
+            width = int.from_bytes(image_bytes[index + 5:index + 7], "big")
+            return width, height
+
+        index += segment_length
+
+    return None, None
+
+
+def _extract_webp_dimensions(image_bytes):
+    if len(image_bytes) < 30:
+        return None, None
+    if image_bytes[0:4] != b"RIFF" or image_bytes[8:12] != b"WEBP":
+        return None, None
+
+    chunk_type = image_bytes[12:16]
+
+    if chunk_type == b"VP8X" and len(image_bytes) >= 30:
+        width = 1 + int.from_bytes(image_bytes[24:27], "little")
+        height = 1 + int.from_bytes(image_bytes[27:30], "little")
+        return width, height
+
+    if chunk_type == b"VP8 " and len(image_bytes) >= 30:
+        width = int.from_bytes(image_bytes[26:28], "little") & 0x3FFF
+        height = int.from_bytes(image_bytes[28:30], "little") & 0x3FFF
+        return width, height
+
+    if chunk_type == b"VP8L" and len(image_bytes) >= 25:
+        b0, b1, b2, b3 = image_bytes[21:25]
+        width = 1 + (((b1 & 0x3F) << 8) | b0)
+        height = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6))
+        return width, height
+
+    return None, None
 
 
 @bp.route("/configs", methods=["GET"])
@@ -446,3 +583,219 @@ def get_system_status():
             "timestamp": datetime.utcnow().isoformat(),
             "error": str(e)
         })
+
+
+@bp.route("/avatars", methods=["GET"])
+@require_permission("system:configure")
+@swag_from({
+    "tags": ["Admin System"],
+    "summary": "获取头像预设列表"
+})
+def list_user_avatar_presets():
+    """获取用户默认头像预设列表"""
+    try:
+        gender = UserAvatarPreset.normalize_gender(request.args.get("gender"))
+        is_active = request.args.get("is_active")
+        page = max(1, request.args.get("page", type=int, default=1))
+        per_page = min(100, max(1, request.args.get("per_page", type=int, default=20)))
+
+        query = UserAvatarPreset.query
+        if gender:
+            query = query.filter_by(gender=gender)
+        if is_active is not None:
+            query = query.filter(UserAvatarPreset.is_active == _to_bool(is_active, default=True))
+
+        pager = query.order_by(
+            UserAvatarPreset.sort_order.asc(),
+            UserAvatarPreset.id.asc()
+        ).paginate(page=page, per_page=per_page, error_out=False)
+
+        return success({
+            "items": [{
+                "id": row.id,
+                "gender": row.gender,
+                "style": row.style,
+                "avatar": row.avatar,
+                "is_active": bool(row.is_active),
+                "sort_order": row.sort_order,
+                "created_at": row.created_at.isoformat() if row.created_at else None
+            } for row in pager.items],
+            "total": pager.total,
+            "page": page,
+            "per_page": per_page,
+            "pages": pager.pages
+        })
+    except Exception as e:
+        current_app.logger.error(f"获取头像预设列表失败: {str(e)}")
+        current_app.logger.error(traceback.format_exc())
+        return error("get_avatar_presets_failed", 500)
+
+
+@bp.route("/avatars/stats", methods=["GET"])
+@require_permission("system:configure")
+@swag_from({
+    "tags": ["Admin System"],
+    "summary": "获取头像预设统计与抽样"
+})
+def user_avatar_preset_stats():
+    """获取头像池统计，并返回按性别随机抽样"""
+    try:
+        sample_size = min(20, max(1, request.args.get("sample_size", type=int, default=2)))
+
+        total = UserAvatarPreset.query.count()
+        active_total = UserAvatarPreset.query.filter_by(is_active=True).count()
+        male_total = UserAvatarPreset.query.filter_by(gender="male").count()
+        female_total = UserAvatarPreset.query.filter_by(gender="female").count()
+        male_active = UserAvatarPreset.query.filter_by(gender="male", is_active=True).count()
+        female_active = UserAvatarPreset.query.filter_by(gender="female", is_active=True).count()
+
+        male_samples = UserAvatarPreset.query.filter_by(
+            gender="male", is_active=True
+        ).order_by(db.func.random()).limit(sample_size).all()
+
+        female_samples = UserAvatarPreset.query.filter_by(
+            gender="female", is_active=True
+        ).order_by(db.func.random()).limit(sample_size).all()
+
+        return success({
+            "stats": {
+                "total": total,
+                "active_total": active_total,
+                "male_total": male_total,
+                "female_total": female_total,
+                "male_active": male_active,
+                "female_active": female_active
+            },
+            "samples": {
+                "male": [{
+                    "id": row.id,
+                    "style": row.style,
+                    "avatar": row.avatar
+                } for row in male_samples],
+                "female": [{
+                    "id": row.id,
+                    "style": row.style,
+                    "avatar": row.avatar
+                } for row in female_samples]
+            }
+        })
+    except Exception as e:
+        current_app.logger.error(f"获取头像预设统计失败: {str(e)}")
+        current_app.logger.error(traceback.format_exc())
+        return error("get_avatar_preset_stats_failed", 500)
+
+
+@bp.route("/avatars", methods=["POST"])
+@require_permission("system:configure")
+@swag_from({
+    "tags": ["Admin System"],
+    "summary": "新增一个头像预设"
+})
+def create_user_avatar_preset():
+    """新增单个头像预设"""
+    try:
+        data = request.json or {}
+        gender = UserAvatarPreset.normalize_gender(data.get("gender"))
+        avatar = (data.get("avatar") or "").strip()
+        style = (data.get("style") or "default").strip()[:32] or "default"
+        sort_order = data.get("sort_order", 0)
+        is_active = _to_bool(data.get("is_active"), default=True)
+
+        if gender not in ("male", "female"):
+            return error("invalid_gender", 400)
+        ok, error_msg = _validate_avatar_data_uri(avatar)
+        if not ok:
+            return error(error_msg, 400)
+
+        try:
+            sort_order = int(sort_order)
+        except Exception:
+            return error("invalid_sort_order", 400)
+
+        row = UserAvatarPreset(
+            gender=gender,
+            avatar=avatar,
+            style=style,
+            is_active=is_active,
+            sort_order=sort_order,
+        )
+        db.session.add(row)
+        db.session.commit()
+
+        return success({
+            "id": row.id,
+            "gender": row.gender,
+            "style": row.style,
+            "is_active": bool(row.is_active),
+            "sort_order": row.sort_order,
+            "created_at": row.created_at.isoformat() if row.created_at else None
+        })
+    except Exception as e:
+        db.session.rollback()
+        current_app.logger.error(f"新增头像预设失败: {str(e)}")
+        current_app.logger.error(traceback.format_exc())
+        return error("create_avatar_preset_failed", 500)
+
+
+@bp.route("/avatars/batch", methods=["POST"])
+@require_permission("system:configure")
+@swag_from({
+    "tags": ["Admin System"],
+    "summary": "批量新增头像预设"
+})
+def batch_create_user_avatar_presets():
+    """批量新增头像预设"""
+    try:
+        data = request.json or {}
+        items = data.get("items") or []
+
+        if not isinstance(items, list) or not items:
+            return error("items_required", 400)
+
+        created = []
+        for item in items:
+            gender = UserAvatarPreset.normalize_gender(item.get("gender"))
+            avatar = (item.get("avatar") or "").strip()
+            style = (item.get("style") or "default").strip()[:32] or "default"
+            sort_order = item.get("sort_order", 0)
+            is_active = _to_bool(item.get("is_active"), default=True)
+
+            ok, _ = _validate_avatar_data_uri(avatar)
+            if gender not in ("male", "female") or not ok:
+                continue
+
+            try:
+                sort_order = int(sort_order)
+            except Exception:
+                sort_order = 0
+
+            row = UserAvatarPreset(
+                gender=gender,
+                avatar=avatar,
+                style=style,
+                is_active=is_active,
+                sort_order=sort_order,
+            )
+            db.session.add(row)
+            created.append(row)
+
+        if not created:
+            return error("no_valid_items", 400)
+
+        db.session.commit()
+
+        return success({
+            "created_count": len(created),
+            "items": [{
+                "id": row.id,
+                "gender": row.gender,
+                "style": row.style,
+                "is_active": bool(row.is_active),
+                "sort_order": row.sort_order
+            } for row in created]
+        })
+    except Exception as e:
+        db.session.rollback()
+        current_app.logger.error(f"批量新增头像预设失败: {str(e)}")
+        current_app.logger.error(traceback.format_exc())
+        return error("batch_create_avatar_presets_failed", 500)

@@ -1,3 +1,4 @@
+import os
 from .base import BaseConfig
 
 
@@ -9,7 +10,7 @@ class ProductionConfig(BaseConfig):
     DEBUG = False
 
     # PostgreSQL
-    SQLALCHEMY_DATABASE_URI = BaseConfig.DATABASE_URL
+    SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL")
 
     # Redis缓存
     CACHE_DEFAULT_TIMEOUT = 300

@@ -104,7 +104,7 @@ def get_current_admin():
             return error("invalid_admin_id", 401)
         
         # 查询数据库
-        admin = Admin.query.get(admin_id)
+        admin = db.session.get(Admin, admin_id)
         
         if not admin:
             return error("admin_not_found", 404)
@@ -150,7 +150,7 @@ def update_current_admin():
     """
     try:
         admin_id = g.admin_id
-        admin = Admin.query.get(admin_id)
+        admin = db.session.get(Admin, admin_id)
         
         if not admin:
             return error("admin_not_found", 404)
@@ -194,7 +194,7 @@ def change_password():
     """
     try:
         admin_id = g.admin_id
-        admin = Admin.query.get(admin_id)
+        admin = db.session.get(Admin, admin_id)
         
         if not admin:
             return error("admin_not_found", 404)
@@ -248,7 +248,7 @@ def get_my_permissions():
     """
     try:
         admin_id = g.admin_id
-        admin = Admin.query.get(admin_id)
+        admin = db.session.get(Admin, admin_id)
         
         if not admin:
             return error("admin_not_found", 404)

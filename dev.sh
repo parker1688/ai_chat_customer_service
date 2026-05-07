@@ -21,7 +21,7 @@ case "$1" in
     print_success "服务已启动"
     print_info "查看日志: ./dev.sh logs"
     print_info "查看状态: ./dev.sh status"
-    print_info "访问应用: http://localhost:5000"
+    print_info "访问应用: http://localhost:5001"
     print_info "RabbitMQ管理: http://localhost:15672 (guest/guest)"
     ;;
   stop)

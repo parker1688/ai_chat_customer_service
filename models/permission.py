@@ -1,5 +1,3 @@
-# models/permission.py
-
 """
 权限模型
 """
@@ -15,7 +13,7 @@ class Permission(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(50), unique=True, nullable=False)
     code = db.Column(db.String(50), unique=True, nullable=False)
-    module = db.Column(db.String(50), nullable=False)  # 所属模块
+    module = db.Column(db.String(50), nullable=False)
     description = db.Column(db.String(200))
     
     created_at = db.Column(db.DateTime, default=datetime.utcnow)

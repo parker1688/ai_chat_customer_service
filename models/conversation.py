@@ -123,6 +123,11 @@ class Conversation(db.Model):
         """获取关联的用户对象"""
         return self.user
 
+    @property
+    def response(self):
+        """兼容旧学习链路读取 conversation.response。"""
+        return self.answer
+
     def update_user_activity(self):
         """更新用户最后活动时间"""
         self.last_user_activity = datetime.utcnow()
@@ -140,6 +145,29 @@ class Conversation(db.Model):
                 db.session.commit()
                 return True
         return False
+
+    @classmethod
+    def sync_offline_by_expired_tokens(cls, tenant_id=None):
+        """将无有效对话 token 的 active 会话批量置为 offline。"""
+        from models.user_token import UserToken
+
+        now = datetime.utcnow()
+        valid_token_exists = db.session.query(UserToken.id).filter(
+            UserToken.conversation_id == cls.id,
+            UserToken.expires_at > now
+        ).exists()
+
+        query = cls.query.filter(cls.status == 'active')
+        if tenant_id is not None:
+            query = query.filter(cls.tenant_id == tenant_id)
+
+        updated = query.filter(~valid_token_exists).update(
+            {'status': 'offline'},
+            synchronize_session=False
+        )
+        if updated:
+            db.session.commit()
+        return updated
 
     __table_args__ = (
         # 租户 + 时间

@@ -41,8 +41,8 @@ def chat(message: str):
 
         data = resp.json()
 
-        # 打印真实返回
-        print("DeepSeek RAW RESPONSE:", data)
+        # 记录真实返回（仅 DEBUG 级别）
+        logger.debug("DeepSeek RAW RESPONSE: %s", data)
 
         if "error" in data:
             logger.error(f"DeepSeek API error: {data['error']}")

@@ -2,6 +2,7 @@ from celery import shared_task
 from celery.utils.log import get_task_logger
 
 from utils.email import EmailSender
+from extensions import db
 from models.tenant import Tenant
 
 
@@ -85,7 +86,7 @@ def send_quota_warning(self, tenant_id, usage):
 
     try:
 
-        tenant = Tenant.query.get(tenant_id)
+        tenant = db.session.get(Tenant, tenant_id)
 
         if not tenant:
             logger.error(f"Tenant not found: {tenant_id}")
@@ -116,7 +117,7 @@ def send_report_email(self, tenant_id, report_type):
 
     try:
 
-        tenant = Tenant.query.get(tenant_id)
+        tenant = db.session.get(Tenant, tenant_id)
 
         if not tenant:
             logger.error(f"Tenant not found: {tenant_id}")

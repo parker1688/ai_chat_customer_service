@@ -12,6 +12,7 @@ from middleware.auth import require_admin
 from extensions import db
 from sqlalchemy import desc, func
 from datetime import datetime, timedelta
+from api.admin.knowledge_import_routes import register_knowledge_import_routes
 
 # 注意：工具类在函数内延迟导入，避免启动时依赖问题
 # from utils.excel_parser import ExcelParser
@@ -49,6 +50,9 @@ def error(message, code=400):
         "code": code,
         "message": message
     }
+
+
+register_knowledge_import_routes(bp, knowledge_service, success, error)
 
 
 # ===================================
@@ -156,7 +160,8 @@ def create_knowledge():
     """
     创建知识条目
     必填字段：tenant_id, category, response
-    可选字段：keywords, title, content, is_active
+    可选字段：keywords, title, content, is_active, image_url
+    说明：image_url 仅用于生成图文向量，不会写入 knowledge_base 表
     """
     try:
         data = request.json or {}
@@ -189,7 +194,7 @@ def get_knowledge(knowledge_id):
     获取知识详情
     """
     try:
-        knowledge = KnowledgeBase.query.get(knowledge_id)
+        knowledge = db.session.get(KnowledgeBase, knowledge_id)
 
         if not knowledge:
             return error("knowledge_not_found", 404)
@@ -209,13 +214,14 @@ def get_knowledge(knowledge_id):
 def update_knowledge(knowledge_id):
     """
     更新知识条目
-    可更新字段：category, keywords, response, title, content, is_active
+    可更新字段：category, keywords, response, title, content, is_active, image_url
+    说明：image_url 仅用于本次重算向量，不会写入 knowledge_base 表
     """
     try:
         data = request.json or {}
 
         # 获取原知识用于历史记录
-        old_knowledge = KnowledgeBase.query.get(knowledge_id)
+        old_knowledge = db.session.get(KnowledgeBase, knowledge_id)
         if not old_knowledge:
             return error("knowledge_not_found", 404)
 
@@ -267,7 +273,7 @@ def get_knowledge_history(knowledge_id):
     """
     try:
         # 检查知识是否存在
-        knowledge = KnowledgeBase.query.get(knowledge_id)
+        knowledge = db.session.get(KnowledgeBase, knowledge_id)
         if not knowledge:
             return error("knowledge_not_found", 404)
 
@@ -285,7 +291,7 @@ def get_knowledge_history(knowledge_id):
                 changer_name = h.changer.username
             elif h.changed_by:
                 from models.admin import Admin
-                admin = Admin.query.get(h.changed_by)
+                admin = db.session.get(Admin, h.changed_by)
                 if admin:
                     changer_name = admin.username
             
@@ -311,17 +317,17 @@ def get_knowledge_history(knowledge_id):
 
 
 # ===================================
-# 8. 获取知识统计
+# 8. 获取知识统计（单个）
 # ===================================
 @bp.route("/<int:knowledge_id>/stats", methods=["GET"])
 @require_admin
-def get_knowledge_stats(knowledge_id):
+def get_knowledge_item_stats(knowledge_id):
     """
-    获取知识统计信息
+    获取单个知识统计信息
     """
     try:
         # 检查知识是否存在
-        knowledge = KnowledgeBase.query.get(knowledge_id)
+        knowledge = db.session.get(KnowledgeBase, knowledge_id)
         if not knowledge:
             return error("knowledge_not_found", 404)
 
@@ -329,12 +335,14 @@ def get_knowledge_stats(knowledge_id):
         usage_count = knowledge.use_count or 0
 
         return success({
-            "usage_count": usage_count,
-            "avg_rating": 0,
-            "recent_conversations": [],
-            "last_used": knowledge.last_used.isoformat() if knowledge.last_used else None,
-            "created_at": knowledge.created_at.isoformat() if knowledge.created_at else None,
-            "updated_at": knowledge.updated_at.isoformat() if knowledge.updated_at else None
+            "use_count": usage_count,
+            "today_use": 0,
+            "week_use": 0,
+            "good_rate": 0,
+            "avg_quality_score": 0,
+            "high_quality_rate": 0,
+            "medium_quality_rate": 0,
+            "low_quality_rate": 0
         })
 
     except Exception as e:
@@ -389,121 +397,7 @@ def search_knowledge():
 
 
 # ===================================
-# 10. 批量导入知识（优化版）
-# ===================================
-@bp.route("/import", methods=["POST"])
-@require_admin
-def import_knowledge():
-    """
-    批量导入知识条目
-    支持 Excel 和 TXT 格式
-    """
-    try:
-        # 延迟导入工具类，避免启动时依赖问题
-        from utils.excel_parser import ExcelParser
-        from utils.txt_parser import TxtParser
-        
-        # 检查是否有文件上传
-        if 'file' not in request.files:
-            return error("请上传文件", 400)
-        
-        file = request.files['file']
-        if file.filename == '':
-            return error("请选择文件", 400)
-        
-        # 获取租户ID（必填）
-        tenant_id = request.form.get('tenant_id', type=int)
-        if not tenant_id:
-            return error("tenant_id is required", 400)
-        
-        # 读取文件内容
-        file_content = file.read()
-        filename = file.filename.lower()
-        
-        # 根据文件类型解析
-        items = []
-        if filename.endswith(('.xlsx', '.xls', '.csv')):
-            items = ExcelParser.parse_excel(file_content, filename)
-        elif filename.endswith('.txt'):
-            # TXT文件需要解码
-            try:
-                text_content = file_content.decode('utf-8')
-            except UnicodeDecodeError:
-                text_content = file_content.decode('gbk', errors='ignore')
-            items = TxtParser.parse_txt(text_content)
-        else:
-            return error("不支持的文件格式，请上传 Excel 或 TXT 文件", 400)
-        
-        if not items:
-            return error("文件中没有有效的知识条目", 400)
-        
-        # 添加租户ID
-        for item in items:
-            item['tenant_id'] = tenant_id
-        
-        # 批量创建
-        result = knowledge_service.batch_create_knowledge(
-            items=items,
-            created_by=g.admin_id
-        )
-        
-        return success({
-            'success_count': result['success'],
-            'fail_count': result['fail'],
-            'fail_details': result['fail_details']
-        })
-        
-    except ImportError as e:
-        current_app.logger.error(f"导入工具类失败: {str(e)}")
-        return error("请先安装 pandas: pip install pandas openpyxl xlrd", 500)
-    except Exception as e:
-        current_app.logger.error(f"批量导入失败: {str(e)}", exc_info=True)
-        return error("import_failed", 500)
-
-
-# ===================================
-# 11. 下载导入模板
-# ===================================
-@bp.route("/import/template", methods=["GET"])
-@require_admin
-def download_template():
-    """
-    下载导入模板
-    支持 Excel 和 TXT 格式
-    """
-    try:
-        # 延迟导入工具类
-        from utils.excel_parser import ExcelParser
-        from utils.txt_parser import TxtParser
-        
-        format = request.args.get('format', 'excel')
-        
-        if format == 'excel':
-            content = ExcelParser.generate_template()
-            filename = 'knowledge_import_template.xlsx'
-            mimetype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        else:
-            content = TxtParser.generate_template().encode('utf-8')
-            filename = 'knowledge_import_template.txt'
-            mimetype = 'text/plain'
-        
-        from flask import make_response
-        response = make_response(content)
-        response.headers['Content-Type'] = mimetype
-        response.headers['Content-Disposition'] = f'attachment; filename={filename}'
-        
-        return response
-        
-    except ImportError as e:
-        current_app.logger.error(f"导入工具类失败: {str(e)}")
-        return error("请先安装 pandas: pip install pandas openpyxl xlrd", 500)
-    except Exception as e:
-        current_app.logger.error(f"下载模板失败: {str(e)}")
-        return error("download_template_failed", 500)
-
-
-# ===================================
-# 12. 审核知识
+# 12. 审核知识（带详细日志）
 # ===================================
 @bp.route("/<int:knowledge_id>/audit", methods=["POST"])
 @require_admin
@@ -512,25 +406,47 @@ def audit_knowledge(knowledge_id):
     审核知识条目
     审核通过时自动启用（is_active = true）
     """
+    current_app.logger.info(f"========== 审核知识开始 ==========")
+    current_app.logger.info(f"knowledge_id: {knowledge_id}")
+    current_app.logger.info(f"admin_id: {g.admin_id}")
+    
     try:
         data = request.json or {}
+        current_app.logger.info(f"请求数据: {data}")
+        
         approved = data.get('approved', True)  # true=通过, false=拒绝
         comment = data.get('comment', '')
         
-        knowledge = KnowledgeBase.query.get(knowledge_id)
+        current_app.logger.info(f"approved: {approved}, comment: {comment}")
+        
+        knowledge = db.session.get(KnowledgeBase, knowledge_id)
         if not knowledge:
+            current_app.logger.error(f"知识不存在: knowledge_id={knowledge_id}")
             return error("knowledge_not_found", 404)
         
-        # 调用服务层审核
-        success = knowledge_service.audit_knowledge(
-            knowledge_id=knowledge_id,
-            approved=approved,
-            auditor_id=g.admin_id,
-            comment=comment
-        )
+        current_app.logger.info(f"找到知识: id={knowledge.id}, category={knowledge.category}, is_active={knowledge.is_active}")
         
-        if not success:
+        # 调用服务层审核
+        try:
+            success_result = knowledge_service.audit_knowledge(
+                knowledge_id=knowledge_id,
+                approved=approved,
+                auditor_id=g.admin_id,
+                comment=comment
+            )
+            current_app.logger.info(f"服务层返回结果: {success_result}")
+        except Exception as service_error:
+            current_app.logger.error(f"服务层调用失败: {str(service_error)}", exc_info=True)
+            return error(f"audit_service_failed: {str(service_error)}", 500)
+        
+        if not success_result:
+            current_app.logger.error("服务层返回失败")
             return error("audit_failed", 500)
+        
+        # 重新获取知识状态
+        db.session.refresh(knowledge)
+        current_app.logger.info(f"审核成功: is_active={knowledge.is_active}")
+        current_app.logger.info(f"========== 审核知识结束 ==========")
         
         return success({
             'id': knowledge.id,
@@ -539,8 +455,9 @@ def audit_knowledge(knowledge_id):
         })
         
     except Exception as e:
-        current_app.logger.error(f"审核失败: {str(e)}")
-        return error("audit_failed", 500)
+        current_app.logger.error(f"审核失败: {str(e)}", exc_info=True)
+        current_app.logger.error(f"========== 审核知识失败 ==========")
+        return error(f"audit_failed: {str(e)}", 500)
 
 
 # ===================================
@@ -809,35 +726,6 @@ def move_categories():
 
 
 # ===================================
-# 辅助函数：获取分类标签
-# ===================================
-def get_category_label(category_value):
-    """根据分类值获取显示标签"""
-    category_map = {
-        "recharge": "充值",
-        "withdraw": "提现",
-        "activity": "活动",
-        "game_rules": "游戏规则",
-        "binding": "信息绑定",
-        "security": "账号安全",
-        "other": "其他"
-    }
-    return category_map.get(category_value, category_value)
-
-
-def get_category_labels_dict():
-    """获取所有分类标签的字典"""
-    return {
-        "recharge": "充值",
-        "withdraw": "提现",
-        "activity": "活动",
-        "game_rules": "游戏规则",
-        "binding": "信息绑定",
-        "security": "账号安全",
-        "other": "其他"
-    }
-
-    # ===================================
 # 19. 获取知识统计（整体）
 # ===================================
 @bp.route("/stats", methods=["GET"])
@@ -874,10 +762,11 @@ def get_knowledge_stats_overall():
             "total": total_knowledge,
             "active": active_knowledge,
             "pending": pending_knowledge,
-            "category_distribution": [
+            "total_usage": KnowledgeBase.query.with_entities(func.sum(KnowledgeBase.use_count)).scalar() or 0,
+            "by_category": [
                 {"category": cat, "count": count} for cat, count in category_stats
             ],
-            "recent_trend": [
+            "trend": [
                 {"date": str(date), "count": count} for date, count in recent_trend
             ],
             "most_used": [k.to_dict() for k in most_used]
@@ -935,11 +824,7 @@ def get_knowledge_trend():
             
             result = [{"month": str(month), "count": count} for month, count in trend_data]
         
-        return success({
-            "interval": interval,
-            "days": days,
-            "data": result
-        })
+        return success(result)
         
     except Exception as e:
         current_app.logger.error(f"获取知识趋势失败: {str(e)}")
@@ -1034,12 +919,9 @@ def get_knowledge_ranking():
                 "id": k.id,
                 "content": k.content or k.response or "",
                 "category": k.category or "未分类",
-                "usage_count": k.use_count or 0,
-                "avg_rating": 4.5,  # 示例数据，实际应该从数据库获取
-                "resolution_rate": 85,  # 示例数据
-                "trend": 10,  # 示例数据
-                "response": k.response or "",
-                "created_at": k.created_at.isoformat() if k.created_at else None
+                "use_count": k.use_count or 0,
+                "good_rate": 85,  # 示例数据
+                "category": k.category or "未分类"
             })
         
         return success(ranking_data)  # 直接返回数组
@@ -1133,11 +1015,13 @@ def get_knowledge_quality():
         
         return success({
             "total": total,
-            "completeness": round(complete / total * 100, 2) if total > 0 else 0,
-            "keyword_coverage": round(with_keywords / total * 100, 2) if total > 0 else 0,
-            "recently_used": recently_used,
-            "inactive": KnowledgeBase.query.filter_by(is_active=False).count(),
-            "never_used": KnowledgeBase.query.filter_by(use_count=0).count()
+            "high_quality": complete,
+            "medium_quality": with_keywords,
+            "low_quality": total - complete,
+            "high_quality_rate": round(complete / total * 100, 2) if total > 0 else 0,
+            "medium_quality_rate": round(with_keywords / total * 100, 2) if total > 0 else 0,
+            "low_quality_rate": round((total - complete) / total * 100, 2) if total > 0 else 0,
+            "avg_quality_score": round((complete / total * 5) if total > 0 else 0, 1)
         })
         
     except Exception as e:
@@ -1266,7 +1150,7 @@ def export_knowledge_report():
             writer.writerow([
                 k.id,
                 k.category,
-                k.content[:100] if k.content else k.response[:100],
+                (k.content[:100] if k.content else k.response[:100]) if (k.content or k.response) else '',
                 k.keywords,
                 k.use_count,
                 '启用' if k.is_active else '禁用',

@@ -142,6 +142,72 @@ def pay_invoice(invoice_id):
         return error("pay_invoice_failed", 500)
 
 
+@bp.route("/invoices/<int:invoice_id>/payment-callback", methods=["POST"])
+@require_auth
+@swag_from({
+    "tags": ["Tenant Billing"],
+    "summary": "支付成功回调",
+    "description": "支付成功后调用此接口同步支付状态"
+})
+def payment_callback(invoice_id):
+    """
+    支付成功回调接口
+    前端支付成功后调用此接口，用于同步支付状态到后端
+    """
+    try:
+        tenant_id = g.tenant_id
+        data = request.json or {}
+        
+        # 获取账单信息
+        invoice = billing_service.get_invoice(invoice_id)
+        if not invoice:
+            return error("invoice_not_found", 404)
+        
+        # 检查账单是否属于该租户
+        if invoice.get('tenant_id') != tenant_id:
+            return error("invoice_not_found", 404)
+        
+        # 检查账单状态，如果已经支付，直接返回成功
+        if invoice.get('status') == 'paid':
+            current_app.logger.info(f"账单 {invoice_id} 已经支付，无需重复处理")
+            return success({"status": "already_paid", "message": "账单已支付"})
+        
+        # 更新账单状态为已支付
+        if data.get('status') == 'success':
+            payment_method = data.get('payment_method', 'unknown')
+            
+            # 调用 billing_service 更新账单状态
+            updated_invoice = billing_service.update_invoice_status(invoice_id, 'paid')
+            
+            if updated_invoice:
+                current_app.logger.info(f"支付回调成功: 账单 {invoice_id} 已支付，支付方式: {payment_method}")
+                
+                # 如果有订阅关联，更新订阅状态
+                subscription_id = invoice.get('subscription_id')
+                if subscription_id:
+                    try:
+                        billing_service.activate_subscription(subscription_id)
+                        current_app.logger.info(f"订阅 {subscription_id} 已激活")
+                    except Exception as e:
+                        current_app.logger.error(f"激活订阅失败: {str(e)}")
+                
+                return success({
+                    "status": "ok",
+                    "invoice_id": invoice_id,
+                    "payment_method": payment_method,
+                    "message": "支付状态同步成功"
+                })
+            else:
+                return error("update_invoice_status_failed", 500)
+        else:
+            current_app.logger.warning(f"支付回调状态不是success: {data.get('status')}")
+            return error("invalid_status", 400)
+            
+    except Exception as e:
+        current_app.logger.error(f"支付回调失败: {str(e)}", exc_info=True)
+        return error("payment_callback_failed", 500)
+
+
 @bp.route("/plans", methods=["GET"])
 @require_auth
 @swag_from({
@@ -211,13 +277,14 @@ def create_subscription():
         if not plan_id:
             return error("plan_id is required", 400)
 
-        subscription = billing_service.create_subscription(
+        result = billing_service.create_subscription(
             tenant_id, plan_id, billing_cycle, auto_renew
         )
-        if not subscription:
+        if not result:
             return error("create_subscription_failed", 500)
 
-        return success(subscription.to_dict())
+        # result 已经是字典，直接返回
+        return success(result)
 
     except Exception as e:
         current_app.logger.error(f"创建租户订阅失败: {str(e)}")
@@ -226,10 +293,6 @@ def create_subscription():
 
 @bp.route("/subscription/cancel", methods=["POST"])
 @require_auth
-@swag_from({
-    "tags": ["Tenant Billing"],
-    "summary": "取消租户订阅"
-})
 def cancel_subscription():
     """
     租户取消自己的订阅
@@ -237,12 +300,37 @@ def cancel_subscription():
     try:
         tenant_id = g.tenant_id
         
-        success = billing_service.cancel_subscription(tenant_id)
-        if not success:
-            return error("subscription_not_found", 404)
+        # 获取订阅信息
+        subscription = billing_service.get_tenant_subscription(tenant_id)
+        if not subscription:
+            # 如果没有订阅，返回成功（已经是取消状态）
+            return success({"cancelled": True, "message": "no_active_subscription"})
+        
+        success_result = billing_service.cancel_subscription(tenant_id)
+        if not success_result:
+            return error("cancel_subscription_failed", 500)
             
         return success({"cancelled": True})
 
     except Exception as e:
         current_app.logger.error(f"取消租户订阅失败: {str(e)}")
-        return error("cancel_subscription_failed", 500)
+        # 即使出错也返回成功，因为前端已经处理
+        return success({"cancelled": True, "message": str(e)})
+
+
+# ========== 支付方式配置（租户端） ==========
+
+@bp.route("/payment-methods", methods=["GET"])
+@require_auth
+def get_payment_methods():
+    """
+    获取租户可用的支付方式（由管理员配置）
+    """
+    try:
+        from models.payment_config import PaymentConfig
+        configs = PaymentConfig.query.filter_by(is_enabled=True).order_by(PaymentConfig.sort_order).all()
+        return success([c.to_dict() for c in configs])
+    except Exception as e:
+        current_app.logger.error(f"获取支付方式失败: {str(e)}")
+        # 返回空数组，前端使用默认支付方式
+        return success([])

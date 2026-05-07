@@ -1,6 +1,7 @@
 # middleware/permission.py
 from functools import wraps
 from flask import g, jsonify
+from extensions import db
 from models.role import Role
 from models.permission import Permission
 
@@ -18,7 +19,7 @@ def require_permission(permission_code):
                 return f(*args, **kwargs)
             
             # 获取管理员的角色
-            role = Role.query.get(admin.role_id)
+            role = db.session.get(Role, admin.role_id)
             if not role:
                 return jsonify({"code": 403, "message": "没有权限"}), 403
             
@@ -40,7 +41,7 @@ def has_permission(permission_code):
     if admin.role == 'super_admin':
         return True
     
-    role = Role.query.get(admin.role_id)
+    role = db.session.get(Role, admin.role_id)
     if not role:
         return False
     

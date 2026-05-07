@@ -1,10 +1,14 @@
+# api/admin/conversations.py
+"""
+会话管理API - 性能优化版
+"""
 from flask import Blueprint, request, g, current_app, jsonify
 from flasgger import swag_from
 from datetime import datetime, timedelta
 
 from middleware.auth import require_admin
 from services.chat_admin_service import ChatAdminService
-from models import Conversation, QuickReply, WelcomeMessage
+from models import Conversation, Message, QuickReply, WelcomeMessage
 from extensions import db
 
 bp = Blueprint("admin_conversations", __name__, url_prefix="/api/admin/conversations")
@@ -27,21 +31,55 @@ def error(message, code=400):
 
 
 # ===================================
-# 1. 获取会话列表（带状态检查）
+# 定时任务：批量更新会话状态
+# ===================================
+
+def batch_update_conversation_status(timeout_minutes: int = 2):
+    """
+    批量更新超时会话状态
+    建议由定时任务调用，而不是每次请求都执行
+    
+    Args:
+        timeout_minutes: 超时时间（分钟）
+    """
+    try:
+        timeout = datetime.utcnow() - timedelta(minutes=timeout_minutes)
+        
+        # 批量更新超时的活跃会话
+        updated = Conversation.query.filter(
+            Conversation.status == 'active',
+            Conversation.last_user_activity < timeout
+        ).update(
+            {'status': 'offline'},
+            synchronize_session=False
+        )
+        
+        if updated:
+            db.session.commit()
+            current_app.logger.info(f"Updated {updated} conversations to offline")
+        
+        return updated
+    except Exception as e:
+        current_app.logger.error(f"Batch update conversation status failed: {e}")
+        db.session.rollback()
+        return 0
+
+
+# ===================================
+# 1. 获取会话列表（优化版）
 # ===================================
 @bp.route("", methods=["GET"])
 @require_admin
 def list_conversations():
     """
     获取会话列表
+    - 不在请求中批量更新所有会话（改为定时任务）
+    - 使用分页和索引优化
     """
     try:
-        # 先批量更新所有会话的状态（检查超时）
-        conversations = Conversation.query.all()
-        for conv in conversations:
-            conv.check_and_update_status()
-        db.session.commit()
+        Conversation.sync_offline_by_expired_tokens(tenant_id=None)
 
+        # 获取查询参数
         page = int(request.args.get("page", 1))
         per_page = int(request.args.get("per_page", 20))
         tenant_id = request.args.get("tenant_id", type=int)
@@ -57,17 +95,81 @@ def list_conversations():
         if end_date:
             end_date = datetime.fromisoformat(end_date.replace('Z', '+00:00'))
 
-        result = chat_admin_service.get_conversations(
-            tenant_id=tenant_id,
-            status=status,
-            search=search,
-            start_date=start_date,
-            end_date=end_date,
-            page=page,
-            per_page=per_page
+        # 构建查询：管理端只展示每个用户最新会话（按 tenant_id + user_id 去重）
+        latest_conv_subq = db.session.query(
+            db.func.max(Conversation.id).label('latest_id')
+        ).group_by(
+            Conversation.tenant_id,
+            Conversation.user_id
+        ).subquery()
+
+        query = Conversation.query.filter(
+            Conversation.id.in_(db.session.query(latest_conv_subq.c.latest_id))
         )
 
-        return success(result)
+        if tenant_id:
+            query = query.filter_by(tenant_id=tenant_id)
+        
+        if status:
+            if status == 'unresolved':
+                query = query.filter_by(resolved=False)
+            elif status == 'need_human':
+                query = query.filter_by(need_human=True)
+            else:
+                query = query.filter_by(status=status)
+        
+        if search:
+            query = query.filter(
+                db.or_(
+                    Conversation.user_id.ilike(f'%{search}%'),
+                    Conversation.question.ilike(f'%{search}%'),
+                    Conversation.answer.ilike(f'%{search}%')
+                )
+            )
+        
+        if start_date:
+            query = query.filter(Conversation.created_at >= start_date)
+        
+        if end_date:
+            query = query.filter(Conversation.created_at <= end_date)
+        
+        # 使用索引优化排序
+        query = query.order_by(Conversation.last_message_time.desc().nulls_last())
+        
+        # 分页
+        pagination = query.paginate(page=page, per_page=per_page, error_out=False)
+        
+        # 批量获取未读消息数（使用子查询优化）
+        if pagination.items:
+            conv_ids = [conv.id for conv in pagination.items]
+            
+            # 批量查询未读消息数
+            unread_counts = db.session.query(
+                Message.conversation_id,
+                db.func.count(Message.id).label('unread_count')
+            ).filter(
+                Message.conversation_id.in_(conv_ids),
+                Message.direction == 'user',
+                Message.status == 'sent'
+            ).group_by(Message.conversation_id).all()
+            
+            unread_map = {uc[0]: uc[1] for uc in unread_counts}
+        else:
+            unread_map = {}
+        
+        items = []
+        for conv in pagination.items:
+            conv_dict = conv.to_dict()
+            conv_dict['unread_count'] = unread_map.get(conv.id, 0)
+            items.append(conv_dict)
+
+        return success({
+            "items": items,
+            "total": pagination.total,
+            "page": page,
+            "per_page": per_page,
+            "pages": pagination.pages
+        })
 
     except Exception as e:
         current_app.logger.error(f"获取会话列表失败: {str(e)}")
@@ -103,22 +205,36 @@ def get_conversation(conversation_id):
 @require_admin
 def get_conversation_messages(conversation_id):
     """
-    获取会话的消息列表
+    获取会话的消息列表（返回该用户所有会话的全量历史，与用户端一致）
     """
     try:
-        page = int(request.args.get("page", 1))
-        per_page = int(request.args.get("per_page", 50))
-
-        result = chat_admin_service.get_conversation_messages(
-            conversation_id=conversation_id,
-            page=page,
-            per_page=per_page
-        )
-
-        if result is None:
+        conversation = db.session.get(Conversation, conversation_id)
+        if conversation is None:
             return error("conversation_not_found", 404)
 
-        return success(result)
+        page = int(request.args.get("page", 1))
+        per_page = int(request.args.get("per_page", 50))
+        per_page = min(per_page, 200)  # 硬上限：单页最多 200 条
+
+        # 查询该用户在此租户下所有会话的消息（跨 conversation 历史）
+        conv_ids_query = db.session.query(Conversation.id).filter(
+            Conversation.tenant_id == conversation.tenant_id,
+            Conversation.user_id == conversation.user_id
+        )
+
+        messages_query = Message.query.filter(
+            Message.conversation_id.in_(conv_ids_query)
+        ).order_by(Message.created_at.asc())
+
+        pagination = messages_query.paginate(page=page, per_page=per_page, error_out=False)
+
+        return success({
+            'items': [msg.to_dict() for msg in pagination.items],
+            'total': pagination.total,
+            'page': page,
+            'per_page': per_page,
+            'pages': pagination.pages,
+        })
 
     except Exception as e:
         current_app.logger.error(f"获取会话消息失败: {str(e)}")
@@ -173,7 +289,7 @@ def update_conversation_status(conversation_id):
         data = request.json or {}
         status = data.get("status")
 
-        if status not in ["active", "offline", "resolved", "pending", "closed"]:
+        if status not in ["active", "closed"]:
             return error("invalid_status", 400)
 
         conversation = chat_admin_service.update_conversation_status(
@@ -217,8 +333,34 @@ def mark_as_read(conversation_id):
 
 
 # ===================================
-# 7. 获取常用语列表
+# 7. 批量更新会话状态（手动触发）
 # ===================================
+@bp.route("/batch/update-status", methods=["POST"])
+@require_admin
+def batch_update_status():
+    """
+    手动触发批量更新会话状态
+    """
+    try:
+        data = request.json or {}
+        timeout_minutes = data.get("timeout_minutes", 2)
+        
+        updated = batch_update_conversation_status(timeout_minutes)
+        
+        return success({
+            "updated": updated,
+            "timeout_minutes": timeout_minutes
+        })
+
+    except Exception as e:
+        current_app.logger.error(f"批量更新会话状态失败: {str(e)}")
+        return error("batch_update_status_failed", 500)
+
+
+# ===================================
+# 8. 常用语管理（保持不变）
+# ===================================
+
 @bp.route("/quick-replies", methods=["GET"])
 @require_admin
 def list_quick_replies():
@@ -243,9 +385,6 @@ def list_quick_replies():
         return error("get_quick_replies_failed", 500)
 
 
-# ===================================
-# 8. 创建常用语
-# ===================================
 @bp.route("/quick-replies", methods=["POST"])
 @require_admin
 def create_quick_reply():
@@ -272,9 +411,6 @@ def create_quick_reply():
         return error("create_quick_reply_failed", 500)
 
 
-# ===================================
-# 9. 更新常用语
-# ===================================
 @bp.route("/quick-replies/<int:reply_id>", methods=["PUT"])
 @require_admin
 def update_quick_reply(reply_id):
@@ -296,9 +432,6 @@ def update_quick_reply(reply_id):
         return error("update_quick_reply_failed", 500)
 
 
-# ===================================
-# 10. 删除常用语
-# ===================================
 @bp.route("/quick-replies/<int:reply_id>", methods=["DELETE"])
 @require_admin
 def delete_quick_reply(reply_id):
@@ -319,8 +452,9 @@ def delete_quick_reply(reply_id):
 
 
 # ===================================
-# 11. 获取欢迎语列表
+# 9. 欢迎语管理
 # ===================================
+
 @bp.route("/welcome-messages", methods=["GET"])
 @require_admin
 def list_welcome_messages():
@@ -343,9 +477,6 @@ def list_welcome_messages():
         return error("get_welcome_messages_failed", 500)
 
 
-# ===================================
-# 12. 创建欢迎语
-# ===================================
 @bp.route("/welcome-messages", methods=["POST"])
 @require_admin
 def create_welcome_message():
@@ -372,9 +503,6 @@ def create_welcome_message():
         return error("create_welcome_message_failed", 500)
 
 
-# ===================================
-# 13. 更新欢迎语
-# ===================================
 @bp.route("/welcome-messages/<int:welcome_id>", methods=["PUT"])
 @require_admin
 def update_welcome_message(welcome_id):
@@ -396,9 +524,6 @@ def update_welcome_message(welcome_id):
         return error("update_welcome_message_failed", 500)
 
 
-# ===================================
-# 14. 删除欢迎语
-# ===================================
 @bp.route("/welcome-messages/<int:welcome_id>", methods=["DELETE"])
 @require_admin
 def delete_welcome_message(welcome_id):
@@ -419,7 +544,7 @@ def delete_welcome_message(welcome_id):
 
 
 # ===================================
-# 15. 导出会话
+# 10. 导出会话（优化版）
 # ===================================
 @bp.route("/export", methods=["GET"])
 @require_admin
@@ -435,6 +560,8 @@ def export_conversations():
         tenant_id = request.args.get("tenant_id", type=int)
         start_date = request.args.get("start_date")
         end_date = request.args.get("end_date")
+        limit = int(request.args.get("limit", 1000))
+        limit = min(limit, 5000)  # 硬上限：单次导出最多 5000 条
 
         query = Conversation.query
 
@@ -445,28 +572,31 @@ def export_conversations():
         if end_date:
             query = query.filter(Conversation.created_at <= datetime.fromisoformat(end_date))
 
-        conversations = query.order_by(Conversation.created_at.desc()).limit(1000).all()
+        # 使用游标分批查询，避免内存溢出
+        conversations = query.order_by(Conversation.created_at.desc()).limit(limit).all()
 
         # 创建CSV
         output = StringIO()
         writer = csv.writer(output)
-        writer.writerow(['ID', '用户ID', '客服ID', '问题', '回答', '意图', '状态', '创建时间'])
+        writer.writerow(['ID', '用户ID', '客服ID', '问题', '回答', '意图', '状态', '创建时间', '解决状态', '用户评分'])
 
         for conv in conversations:
             writer.writerow([
                 conv.id,
                 conv.user_id,
                 conv.agent_id,
-                conv.question,
-                conv.answer,
-                conv.intent_type,
+                conv.question or '',
+                conv.answer or '',
+                conv.intent_type or '',
                 conv.status,
-                conv.created_at.isoformat()
+                conv.created_at.isoformat() if conv.created_at else '',
+                '已解决' if conv.resolved else '未解决',
+                conv.user_rating or ''
             ])
 
-        response = make_response(output.getvalue())
-        response.headers["Content-Disposition"] = "attachment; filename=conversations.csv"
-        response.headers["Content-type"] = "text/csv"
+        response = make_response(output.getvalue().encode('utf-8-sig'))  # 支持中文
+        response.headers["Content-Disposition"] = f"attachment; filename=conversations_{datetime.now().strftime('%Y%m%d')}.csv"
+        response.headers["Content-type"] = "text/csv; charset=utf-8"
         
         return response
 

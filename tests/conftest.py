@@ -1,3 +1,4 @@
+from datetime import time as dtime
 import pytest
 from app import create_app
 from extensions import db
@@ -28,6 +29,10 @@ def db_session(app):
     with app.app_context():
         yield db.session
         db.session.rollback()
+        # 清空所有表，确保测试间完全隔离
+        for table in reversed(db.metadata.sorted_tables):
+            db.session.execute(table.delete())
+        db.session.commit()
 
 
 @pytest.fixture
@@ -36,8 +41,11 @@ def tenant(db_session):
     t = Tenant(
         platform_name="测试棋牌",
         platform_code="testqp",
+        contact_name="测试联系人",
         app_id="test_app",
         app_secret="test_secret",
+        merchant_no="MC_TEST_001",
+        api_key="apikey_test_001",
         status=1,
         daily_quota=1000
     )
@@ -70,11 +78,15 @@ def agent(db_session, tenant):
 
     a = Agent(
         tenant_id=tenant.id,
-        name="小游",
+        username="agent_fixture",
+        nickname="小游",
         gender="female",
         priority=1,
-        is_active=True
+        status=1,
+        active_time_start=dtime(0, 0),
+        active_time_end=dtime(23, 59)
     )
+    a.set_password("123456")
 
     db_session.add(a)
     db_session.commit()

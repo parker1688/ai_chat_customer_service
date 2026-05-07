@@ -16,7 +16,7 @@ class Message(db.Model):
     # 发送者信息
     sender_id = db.Column(db.String(100))  # 用户ID或客服ID
     sender_name = db.Column(db.String(100))
-    sender_avatar = db.Column(db.String(200))
+    sender_avatar = db.Column(db.Text)
     
     # 消息内容
     content = db.Column(db.Text, nullable=False)
@@ -105,7 +105,10 @@ class WelcomeMessage(db.Model):
     
     # 内容
     content = db.Column(db.Text, nullable=False)
-    
+
+    # 消息类型：text / image / url
+    message_type = db.Column(db.String(20), default='text')
+
     # 触发条件
     trigger_type = db.Column(db.String(20), default='first_visit')  # first_visit, always, custom
     trigger_value = db.Column(db.String(200))  # 自定义触发条件
@@ -126,6 +129,7 @@ class WelcomeMessage(db.Model):
             'tenant_id': self.tenant_id,
             'agent_id': self.agent_id,
             'content': self.content,
+            'message_type': self.message_type,
             'trigger_type': self.trigger_type,
             'trigger_value': self.trigger_value,
             'sort_order': self.sort_order,

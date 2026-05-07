@@ -1,3 +1,4 @@
+# utils/sensitive_words.py
 """
 敏感词处理工具
 支持敏感词过滤、替换、检测等功能
@@ -122,9 +123,14 @@ class SensitiveWordFilter:
         
         found_words = []
         length = len(text_lower)
+        i = 0
         
-        for i in range(length):
+        while i < length:
             node = self.dfa
+            matched = False
+            matched_word = None
+            matched_end = i
+            
             for j in range(i, length):
                 char = text_lower[j]
                 if char not in node:
@@ -133,11 +139,15 @@ class SensitiveWordFilter:
                 node = node[char]
                 
                 if node.get('is_end'):
-                    word = node.get('original', text_lower[i:j+1])
-                    found_words.append(word)
-                    # 跳过已匹配的部分，避免重复匹配
-                    i = j + 1
-                    break
+                    matched = True
+                    matched_word = node.get('original', text_lower[i:j+1])
+                    matched_end = j
+            
+            if matched:
+                found_words.append(matched_word)
+                i = matched_end + 1
+            else:
+                i += 1
         
         return len(found_words) > 0, list(set(found_words))
     
@@ -165,9 +175,14 @@ class SensitiveWordFilter:
         
         result = list(text)
         length = len(text_lower)
+        i = 0
         
-        for i in range(length):
+        while i < length:
             node = self.dfa
+            matched = False
+            matched_start = i
+            matched_end = i
+            
             for j in range(i, length):
                 char = text_lower[j]
                 if char not in node:
@@ -176,11 +191,16 @@ class SensitiveWordFilter:
                 node = node[char]
                 
                 if node.get('is_end'):
-                    # 替换敏感词
-                    for k in range(i, j + 1):
-                        result[k] = replace_char
-                    i = j + 1
-                    break
+                    matched = True
+                    matched_start = i
+                    matched_end = j
+            
+            if matched:
+                for k in range(matched_start, matched_end + 1):
+                    result[k] = replace_char
+                i = matched_end + 1
+            else:
+                i += 1
         
         return ''.join(result)
     
@@ -197,10 +217,11 @@ class SensitiveWordFilter:
         if not self.stop_words:
             return text
         
+        result = text
         for stop_word in self.stop_words:
-            text = text.replace(stop_word, '')
+            result = result.replace(stop_word, '')
         
-        return text
+        return result
     
     def highlight(self, text: str) -> str:
         """
@@ -270,7 +291,8 @@ class SensitiveWordManager:
         """
         # 注意：移除敏感词需要重新构建DFA
         # 这里简化处理，实际应用中可能需要持久化存储
-        pass
+        if category and word in self.categories[category]:
+            self.categories[category].remove(word)
     
     def get_words_by_category(self, category: str = None) -> dict:
         """

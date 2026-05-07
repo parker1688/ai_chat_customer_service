@@ -4,7 +4,7 @@
 """
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
-from flask import request, g
+from flask import request, g, current_app
 from user_agents import parse
 from sqlalchemy import func, text
 
@@ -48,7 +48,7 @@ class LogService:
     @classmethod
     def log_login(cls, username, user_type, user_id, status='success', 
                   fail_reason=None, session_id=None, token=None, 
-                  ip_address=None, user_agent=None):
+                  ip_address=None, user_agent=None, request_id=None):
         """
         记录登录日志
         
@@ -73,25 +73,31 @@ class LogService:
         
         ua_info = cls.parse_user_agent(user_agent_string)
         
-        log = LoginLog(
-            username=username,
-            user_type=user_type,
-            user_id=user_id,
-            ip_address=ip_address,
-            user_agent=user_agent_string,
-            device=ua_info['device'],
-            browser=ua_info['browser'],
-            os=ua_info['os'],
-            status=status,
-            fail_reason=fail_reason,
-            session_id=session_id,
-            token=token,
-            login_time=datetime.utcnow()
-        )
-        
-        db.session.add(log)
-        db.session.commit()
-        return log
+        try:
+            log = LoginLog(
+                username=username,
+                user_type=user_type,
+                user_id=user_id,
+                ip_address=ip_address,
+                user_agent=user_agent_string,
+                device=ua_info['device'],
+                browser=ua_info['browser'],
+                os=ua_info['os'],
+                status=status,
+                fail_reason=fail_reason,
+                session_id=session_id,
+                token=token,
+                request_id=request_id or getattr(g, 'request_id', None),
+                login_time=datetime.utcnow()
+            )
+
+            db.session.add(log)
+            db.session.commit()
+            return log
+        except Exception as e:
+            db.session.rollback()
+            current_app.logger.error(f"写入登录日志失败: {str(e)}")
+            return None
     
     @classmethod
     def log_logout(cls, username, user_type, user_id, session_id=None):
@@ -111,7 +117,7 @@ class LogService:
     
     @classmethod
     def get_login_logs(cls, page=1, per_page=20, username=None, 
-                       status=None, start_date=None, end_date=None):
+                       status=None, start_date=None, end_date=None, request_id=None):
         """
         获取登录日志列表
         """
@@ -121,6 +127,8 @@ class LogService:
             query = query.filter(LoginLog.username.ilike(f'%{username}%'))
         if status:
             query = query.filter_by(status=status)
+        if request_id:
+            query = query.filter_by(request_id=request_id)
         if start_date:
             query = query.filter(LoginLog.login_time >= start_date)
         if end_date:
@@ -252,35 +260,40 @@ class LogService:
         if request_id is None:
             request_id = getattr(g, 'request_id', None)
         
-        log = OperationLog(
-            operator=operator,
-            operator_type=operator_type,
-            operator_id=operator_id,
-            module=module,
-            action=action,
-            description=description,
-            resource_type=resource_type,
-            resource_id=resource_id,
-            resource_name=resource_name,
-            detail=detail,
-            status=status,
-            error_message=error_message,
-            ip_address=ip_address,
-            user_agent=user_agent,
-            request_method=request_method,
-            request_path=request_path,
-            request_id=request_id,
-            operation_time=datetime.utcnow()
-        )
-        
-        db.session.add(log)
-        db.session.commit()
-        return log
+        try:
+            log = OperationLog(
+                operator=operator,
+                operator_type=operator_type,
+                operator_id=operator_id,
+                module=module,
+                action=action,
+                description=description,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                resource_name=resource_name,
+                detail=detail,
+                status=status,
+                error_message=error_message,
+                ip_address=ip_address,
+                user_agent=user_agent,
+                request_method=request_method,
+                request_path=request_path,
+                request_id=request_id,
+                operation_time=datetime.utcnow()
+            )
+
+            db.session.add(log)
+            db.session.commit()
+            return log
+        except Exception as e:
+            db.session.rollback()
+            current_app.logger.error(f"写入操作日志失败: {str(e)}")
+            return None
     
     @classmethod
     def get_operation_logs(cls, page=1, per_page=20, operator=None,
                            module=None, action=None, resource_type=None,
-                           status=None, start_date=None, end_date=None):
+                           status=None, start_date=None, end_date=None, request_id=None):
         """
         获取操作日志列表
         """
@@ -296,6 +309,8 @@ class LogService:
             query = query.filter_by(resource_type=resource_type)
         if status:
             query = query.filter_by(status=status)
+        if request_id:
+            query = query.filter_by(request_id=request_id)
         if start_date:
             query = query.filter(OperationLog.operation_time >= start_date)
         if end_date:

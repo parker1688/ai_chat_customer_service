@@ -373,3 +373,44 @@ def get_cache():
 
 # 创建全局缓存实例（方便直接导入使用）
 cache = CacheManager()
+
+_STATS_CACHE_NAMESPACE_KEY = "stats:admin:namespace:version"
+_STATS_CACHE_NAMESPACE_TTL = 30 * 24 * 60 * 60
+
+
+def _stats_tenant_namespace_key(tenant_id: int) -> str:
+    return f"stats:admin:tenant:{tenant_id}:namespace:version"
+
+
+def get_stats_cache_version(tenant_id: int = None) -> int:
+    """获取统计缓存命名空间版本。tenant_id 为空时返回全局版本。"""
+    key = _STATS_CACHE_NAMESPACE_KEY if tenant_id is None else _stats_tenant_namespace_key(tenant_id)
+    current = cache.get(key)
+    try:
+        version = int(current)
+    except (TypeError, ValueError):
+        version = 1
+        cache.set(key, version, ttl=_STATS_CACHE_NAMESPACE_TTL)
+    return max(version, 1)
+
+
+def bump_stats_cache_version(tenant_id: int = None) -> int:
+    """递增统计缓存命名空间版本。tenant_id 不为空时会同时递增全局与租户版本。"""
+    next_global_version = cache.incr(_STATS_CACHE_NAMESPACE_KEY, 1)
+    try:
+        next_global_version = int(next_global_version)
+    except (TypeError, ValueError):
+        next_global_version = 1
+    cache.expire(_STATS_CACHE_NAMESPACE_KEY, _STATS_CACHE_NAMESPACE_TTL)
+
+    if tenant_id is not None:
+        tenant_key = _stats_tenant_namespace_key(tenant_id)
+        tenant_next_version = cache.incr(tenant_key, 1)
+        try:
+            tenant_next_version = int(tenant_next_version)
+        except (TypeError, ValueError):
+            tenant_next_version = 1
+        cache.expire(tenant_key, _STATS_CACHE_NAMESPACE_TTL)
+        return max(tenant_next_version, 1)
+
+    return max(next_global_version, 1)

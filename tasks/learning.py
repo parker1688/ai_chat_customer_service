@@ -19,13 +19,18 @@ logger = get_task_logger(__name__)
     autoretry_for=(Exception,),
     retry_backoff=True,
     retry_kwargs={"max_retries": 3},
+    soft_time_limit=1800,
+    time_limit=2100,
     name='tasks.learning.run_learning_task'
 )
-def run_learning_task(self, tenant_id: int, force: bool = False):
+def run_learning_task(self, tenant_id: int, force: bool = False, question: str = None, answer: str = None, intent: str = None):
     """
     执行学习任务
     :param tenant_id: 租户ID
     :param force: 是否强制学习
+    :param question: 用户问题（可选，用于记录）
+    :param answer: AI回答（可选，用于记录）
+    :param intent: 意图（可选，用于记录）
     :return: 任务结果
     """
     # 局部导入，避免循环导入
@@ -41,14 +46,11 @@ def run_learning_task(self, tenant_id: int, force: bool = False):
         task = service.run_learning(
             tenant_id=tenant_id,
             trigger_type='scheduled' if not force else 'manual',
-            force=force
+            force=force,
+            task_id=task_id,
         )
 
         if task:
-            # 关联Celery任务ID
-            task.task_id = task_id
-            db.session.commit()
-
             processing_time = (datetime.utcnow() - start_time).total_seconds()
 
             # 记录指标
@@ -59,14 +61,14 @@ def run_learning_task(self, tenant_id: int, force: bool = False):
                 processing_time=processing_time,
                 metadata={
                     'round': task.round,
-                    'samples': task.sample_count,
+                    'samples': task.total_samples,
                     'optimized': task.optimized_count
                 }
             )
 
             logger.info(
                 f"Learning task {task_id} completed: "
-                f"round={task.round}, samples={task.sample_count}, "
+                f"round={task.round}, samples={task.total_samples}, "
                 f"optimized={task.optimized_count}, time={processing_time:.2f}s"
             )
 
@@ -75,8 +77,9 @@ def run_learning_task(self, tenant_id: int, force: bool = False):
                 'task_id': task_id,
                 'tenant_id': tenant_id,
                 'round': task.round,
-                'sample_count': task.sample_count,
+                'sample_count': task.total_samples,
                 'optimized_count': task.optimized_count,
+                'guardrail_summary': ((task.result or {}) if isinstance(task.result, dict) else {}).get('guardrail_summary') or {},
                 'processing_time': processing_time
             }
         else:

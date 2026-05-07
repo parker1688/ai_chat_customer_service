@@ -5,6 +5,7 @@
 from datetime import datetime, timedelta
 from sqlalchemy import or_, and_, func
 from extensions import db
+from core.cache import bump_stats_cache_version
 # 移除顶层的 User 导入，改为在方法内部导入
 from models.conversation import Conversation
 from models.message import Message
@@ -86,7 +87,7 @@ class UserService:
     def get_user(self, user_id):
         """获取单个用户详情"""
         from models.user import User
-        return User.query.get(user_id)
+        return db.session.get(User, user_id)
 
     def get_user_by_identifier(self, tenant_id, identifier):
         """
@@ -131,6 +132,7 @@ class UserService:
 
         user.last_seen = datetime.utcnow()
         db.session.commit()
+        bump_stats_cache_version(tenant_id=user.tenant_id)
         return user
 
     def delete_user(self, user_id, hard_delete=False):
@@ -151,6 +153,7 @@ class UserService:
             user.is_online = False
 
         db.session.commit()
+        bump_stats_cache_version(tenant_id=user.tenant_id)
         return True
 
     # =====================================
@@ -394,6 +397,16 @@ class UserService:
     def _create_user_from_sync(self, tenant_id, original_user_id, data):
         """从同步数据创建用户"""
         from models.user import User
+        def _parse_dt(value):
+            if not value:
+                return None
+            if isinstance(value, datetime):
+                return value
+            try:
+                return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            except Exception:
+                return None
+
         user = User(
             tenant_id=tenant_id,
             user_id=f"{original_user_id}@{tenant_id}",
@@ -405,8 +418,13 @@ class UserService:
             game_id=data.get('game_id'),
             game_level=data.get('game_level'),
             game_server=data.get('game_server'),
+            total_recharge=data.get('total_recharge') or 0,
+            total_withdraw=data.get('total_withdraw') or 0,
+            last_recharge_time=_parse_dt(data.get('last_recharge_time')),
+            last_withdraw_time=_parse_dt(data.get('last_withdraw_time')),
             extra_info={k: v for k, v in data.items() if k not in [
-                'nickname', 'avatar', 'email', 'phone', 'game_id', 'game_level', 'game_server'
+                'nickname', 'avatar', 'email', 'phone', 'game_id', 'game_level', 'game_server',
+                'total_recharge', 'total_withdraw', 'last_recharge_time', 'last_withdraw_time'
             ]}
         )
         db.session.add(user)
@@ -414,14 +432,33 @@ class UserService:
 
     def _update_user_from_sync(self, user, data):
         """从同步数据更新用户"""
-        from models.user import User
+        def _parse_dt(value):
+            if not value:
+                return None
+            if isinstance(value, datetime):
+                return value
+            try:
+                return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            except Exception:
+                return None
+
         updatable = ['nickname', 'avatar', 'email', 'phone', 'game_id', 'game_level', 'game_server']
         for field in updatable:
             if field in data:
                 setattr(user, field, data[field])
 
+        if 'total_recharge' in data:
+            user.total_recharge = data.get('total_recharge') or 0
+        if 'total_withdraw' in data:
+            user.total_withdraw = data.get('total_withdraw') or 0
+        if 'last_recharge_time' in data:
+            user.last_recharge_time = _parse_dt(data.get('last_recharge_time'))
+        if 'last_withdraw_time' in data:
+            user.last_withdraw_time = _parse_dt(data.get('last_withdraw_time'))
+
         # 更新extra_info
-        extra_data = {k: v for k, v in data.items() if k not in updatable}
+        excluded = set(updatable + ['total_recharge', 'total_withdraw', 'last_recharge_time', 'last_withdraw_time'])
+        extra_data = {k: v for k, v in data.items() if k not in excluded}
         if extra_data:
             if not user.extra_info:
                 user.extra_info = {}

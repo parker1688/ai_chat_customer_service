@@ -1,10 +1,9 @@
-version: '3.8'
-
 services:
   postgres:
     image: ankane/pgvector:latest
     container_name: ai_chat_postgres
     environment:
+      TZ: Asia/Shanghai
       POSTGRES_DB: chatdb
       POSTGRES_USER: chatuser
       POSTGRES_PASSWORD: chatpass
@@ -18,12 +17,12 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - ai_network
 
   redis:
     image: redis:7-alpine
     container_name: ai_chat_redis
+    environment:
+      TZ: Asia/Shanghai
     ports:
       - "6379:6379"
     volumes:
@@ -34,12 +33,12 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - ai_network
 
   rabbitmq:
     image: rabbitmq:3-management
     container_name: ai_chat_rabbitmq
+    environment:
+      TZ: Asia/Shanghai
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -52,28 +51,36 @@ services:
       timeout: 10s
       retries: 5
       start_period: 40s
-    networks:
-      - ai_network
 
   app:
     build: .
     container_name: ai_chat_app
-    command: python app.py
+    command: gunicorn --config gunicorn.prod.py wsgi:app
     ports:
-      - "5000:5000"
+      - "5001:5001"
     volumes:
       - ./logs:/app/logs
       - .:/app
     env_file:
       - .env
     environment:
-      - FLASK_ENV=development
-      - FLASK_DEBUG=1
-      - DATABASE_URL=postgresql://chatuser:chatpass@postgres:5432/chatdb
-      - REDIS_URL=redis://redis:6379/0
-      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
-      - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - PYTHONUNBUFFERED=1
+      TZ: Asia/Shanghai
+      FLASK_ENV: production
+      FLASK_DEBUG: 0
+      SECRET_KEY: ${SECRET_KEY:-replace-with-strong-secret-key-32-chars-min}
+      PORT: 5001
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-17}
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-8}
+      GUNICORN_WORKER_CONNECTIONS: ${GUNICORN_WORKER_CONNECTIONS:-2000}
+      GUNICORN_BACKLOG: ${GUNICORN_BACKLOG:-4096}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-60}
+      GUNICORN_MAX_REQUESTS: ${GUNICORN_MAX_REQUESTS:-10000}
+      GUNICORN_MAX_REQUESTS_JITTER: ${GUNICORN_MAX_REQUESTS_JITTER:-1000}
+      DATABASE_URL: postgresql://chatuser:chatpass@postgres:5432/chatdb
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: amqp://guest:guest@rabbitmq:5672//
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      PYTHONUNBUFFERED: 1
     depends_on:
       postgres:
         condition: service_healthy
@@ -82,24 +89,25 @@ services:
       rabbitmq:
         condition: service_healthy
     restart: unless-stopped
-    networks:
-      - ai_network
 
   worker:
     build: .
     container_name: ai_chat_worker
-    command: celery -A celery_app.celery worker --loglevel=info --concurrency=2
+    command: celery -A celery_app.celery worker --loglevel=info --concurrency=${CELERY_WORKER_CONCURRENCY:-8} --queues=learning,billing,email,schedule,default
     volumes:
       - ./logs:/app/logs
       - .:/app
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql://chatuser:chatpass@postgres:5432/chatdb
-      - REDIS_URL=redis://redis:6379/0
-      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
-      - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - PYTHONUNBUFFERED=1
+      TZ: Asia/Shanghai
+      FLASK_ENV: production
+      SECRET_KEY: ${SECRET_KEY:-replace-with-strong-secret-key-32-chars-min}
+      DATABASE_URL: postgresql://chatuser:chatpass@postgres:5432/chatdb
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: amqp://guest:guest@rabbitmq:5672//
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      PYTHONUNBUFFERED: 1
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -107,9 +115,14 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "for f in /proc/[0-9]*/cmdline; do c=$$(tr '\\000' ' ' < \"$$f\" 2>/dev/null || true); case \"$$c\" in *celery*worker*) exit 0 ;; esac; done; exit 1"
+      interval: 30s
+      timeout: 10s
+      retries: 3
     restart: unless-stopped
-    networks:
-      - ai_network
 
   beat:
     build: .
@@ -121,11 +134,14 @@ services:
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql://chatuser:chatpass@postgres:5432/chatdb
-      - REDIS_URL=redis://redis:6379/0
-      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
-      - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - PYTHONUNBUFFERED=1
+      TZ: Asia/Shanghai
+      FLASK_ENV: production
+      SECRET_KEY: ${SECRET_KEY:-replace-with-strong-secret-key-32-chars-min}
+      DATABASE_URL: postgresql://chatuser:chatpass@postgres:5432/chatdb
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: amqp://guest:guest@rabbitmq:5672//
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      PYTHONUNBUFFERED: 1
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -133,15 +149,70 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "for f in /proc/[0-9]*/cmdline; do c=$$(tr '\\000' ' ' < \"$$f\" 2>/dev/null || true); case \"$$c\" in *celery*beat*) exit 0 ;; esac; done; exit 1"
+      interval: 30s
+      timeout: 10s
+      retries: 3
     restart: unless-stopped
-    networks:
-      - ai_network
+
+  # ── 监控栈 ──────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: ai_chat_prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.enable-lifecycle'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: ai_chat_alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: ai_chat_grafana
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    environment:
+      TZ: Asia/Shanghai
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-changeme}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_SERVER_ROOT_URL: '%(protocol)s://%(domain)s/grafana/'
+    depends_on:
+      - prometheus
+    restart: unless-stopped
 
 volumes:
   postgres_data:
   redis_data:
   rabbitmq_data:
-
-networks:
-  ai_network:
-    driver: bridge
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:

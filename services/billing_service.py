@@ -13,6 +13,8 @@ from models.agent import Agent
 from models.knowledge_base import KnowledgeBase
 import random
 import string
+import traceback
+from utils.logger import logger
 
 
 class BillingService:
@@ -33,7 +35,7 @@ class BillingService:
     
     def get_plan(self, plan_id):
         """获取套餐详情"""
-        return PricePlan.query.get(plan_id)
+        return db.session.get(PricePlan, plan_id)
     
     def create_plan(self, data):
         """创建套餐"""
@@ -103,14 +105,96 @@ class BillingService:
             TenantSubscription.end_date >= now
         ).first()
     
+    def generate_invoice_no(self):
+        """生成唯一账单号"""
+        prefix = 'INV'
+        date_str = datetime.utcnow().strftime('%Y%m%d%H%M%S')
+        random_str = ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
+        return f"{prefix}{date_str}{random_str}"
+    
     def create_subscription(self, tenant_id, plan_id, billing_cycle='monthly', auto_renew=True):
-        """创建租户订阅"""
-        plan = self.get_plan(plan_id)
-        if not plan:
+        """
+        创建租户订阅（创建待支付订单，返回订单信息）
+        """
+        import traceback
+        try:
+            logger.debug(f"create_subscription: tenant_id={tenant_id}, plan_id={plan_id}, billing_cycle={billing_cycle}")
+            plan = self.get_plan(plan_id)
+            if not plan:
+                logger.warning(f"create_subscription: plan_id={plan_id} not found")
+                return None
+            
+            # 计算价格
+            if billing_cycle == 'monthly':
+                amount = float(plan.price_monthly)
+                duration_days = 30
+            elif billing_cycle == 'quarterly':
+                amount = float(plan.price_quarterly) if plan.price_quarterly else float(plan.price_monthly) * 3
+                duration_days = 90
+            else:  # yearly
+                amount = float(plan.price_yearly) if plan.price_yearly else float(plan.price_monthly) * 12
+                duration_days = 365
+            
+            now = datetime.utcnow()
+            period_end = now + timedelta(days=duration_days)
+            
+            # 构建账单项
+            items = [{
+                'plan_id': plan_id,
+                'plan_name': plan.name,
+                'billing_cycle': billing_cycle,
+                'quantity': 1,
+                'unit_price': amount,
+                'amount': amount
+            }]
+            
+            # 创建待支付订单
+            invoice = Invoice(
+                invoice_no=self.generate_invoice_no(),
+                tenant_id=tenant_id,
+                period_start=now,
+                period_end=period_end,
+                items=items,
+                subtotal=amount,
+                discount=0,
+                tax=0,
+                total=amount,
+                status='pending'
+            )
+            db.session.add(invoice)
+            db.session.commit()
+            
+            # 返回订单信息
+            return {
+                'invoice': invoice.to_dict(),
+                'plan': plan.to_dict(),
+                'order_id': invoice.id
+            }
+        except Exception as e:
+            logger.error(f"create_subscription 失败: {str(e)}\n{traceback.format_exc()}")
+            db.session.rollback()
+            return None
+    
+    def activate_subscription_by_invoice(self, invoice_id):
+        """支付成功后激活订阅"""
+        invoice = db.session.get(Invoice, invoice_id)
+        if not invoice or invoice.status != 'paid':
             return None
         
-        # 计算订阅周期
+        # 从 items 中提取订阅信息
+        items = invoice.items
+        if items and len(items) > 0:
+            plan_id = items[0].get('plan_id')
+            billing_cycle = items[0].get('billing_cycle', 'monthly')
+        else:
+            return None
+        
+        if not plan_id:
+            return None
+        
         now = datetime.utcnow()
+        
+        # 计算订阅周期结束时间
         if billing_cycle == 'monthly':
             end_date = now + timedelta(days=30)
         elif billing_cycle == 'quarterly':
@@ -121,22 +205,25 @@ class BillingService:
             end_date = now + timedelta(days=30)
         
         # 停用旧的订阅
-        old_sub = self.get_tenant_subscription(tenant_id)
+        old_sub = self.get_tenant_subscription(invoice.tenant_id)
         if old_sub:
             old_sub.status = 'cancelled'
         
         # 创建新订阅
         subscription = TenantSubscription(
-            tenant_id=tenant_id,
+            tenant_id=invoice.tenant_id,
             plan_id=plan_id,
             billing_cycle=billing_cycle,
             start_date=now,
             end_date=end_date,
-            auto_renew=auto_renew,
-            status='active'
+            auto_renew=True,
+            status='active',
+            invoice_id=invoice.id
         )
-        
         db.session.add(subscription)
+        
+        # 更新账单关联的订阅ID
+        invoice.subscription_id = subscription.id
         db.session.commit()
         
         return subscription
@@ -218,7 +305,7 @@ class BillingService:
         }
         
         # 如果超额，记录超额用量
-        if used_map[usage_type] > limit_map[usage_type]:
+        if limit_map[usage_type] != -1 and used_map[usage_type] > limit_map[usage_type]:
             overage = used_map[usage_type] - limit_map[usage_type]
             # 计算超额费用
             overage_amount = overage * float(plan.overage_unit_price)
@@ -289,17 +376,17 @@ class BillingService:
             'start_date': start_date.isoformat(),
             'end_date': now.isoformat(),
             'usage': {
-                'agent': {'used': agents, 'limit': sub.plan.agent_limit},
-                'conversation': {'used': conversations, 'limit': sub.plan.conversation_limit},
-                'message': {'used': messages, 'limit': sub.plan.message_limit},
-                'api_call': {'used': api_calls, 'limit': sub.plan.api_call_limit},
-                'knowledge_base': {'used': knowledge, 'limit': sub.plan.knowledge_base_limit}
+                'agent': {'used': agents, 'limit': sub.plan.agent_limit if sub.plan.agent_limit != -1 else 999999},
+                'conversation': {'used': conversations, 'limit': sub.plan.conversation_limit if sub.plan.conversation_limit != -1 else 999999},
+                'message': {'used': messages, 'limit': sub.plan.message_limit if sub.plan.message_limit != -1 else 999999},
+                'api_call': {'used': api_calls, 'limit': sub.plan.api_call_limit if sub.plan.api_call_limit != -1 else 999999},
+                'knowledge_base': {'used': knowledge, 'limit': sub.plan.knowledge_base_limit if sub.plan.knowledge_base_limit != -1 else 999999}
             },
             'overage_amount': float(sub.overage_amount)
         }
     
     # =====================================
-    # 新增：获取所有租户用量统计（管理员用）
+    # 获取所有租户用量统计（管理员用）
     # =====================================
     
     def get_all_tenants_usage(self, period='month'):
@@ -368,13 +455,6 @@ class BillingService:
     # =====================================
     # 账单管理
     # =====================================
-    
-    def generate_invoice_no(self):
-        """生成唯一账单号"""
-        prefix = 'INV'
-        date_str = datetime.now().strftime('%Y%m%d')
-        random_str = ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
-        return f"{prefix}{date_str}{random_str}"
     
     def generate_invoice(self, tenant_id, subscription=None):
         """生成账单"""
@@ -455,7 +535,7 @@ class BillingService:
         }
     
     # =====================================
-    # 新增：获取所有租户账单列表（管理员用）
+    # 获取所有租户账单列表（管理员用）
     # =====================================
     
     def get_all_tenants_invoices(self, page=1, per_page=20, status=None):
@@ -476,7 +556,7 @@ class BillingService:
         items = []
         for inv in pagination.items:
             inv_dict = inv.to_dict()
-            tenant = Tenant.query.get(inv.tenant_id)
+            tenant = db.session.get(Tenant, inv.tenant_id)
             if tenant:
                 inv_dict['tenant_name'] = tenant.platform_name
             items.append(inv_dict)
@@ -491,11 +571,11 @@ class BillingService:
     
     def get_invoice(self, invoice_id):
         """获取账单详情"""
-        invoice = Invoice.query.get(invoice_id)
+        invoice = db.session.get(Invoice, invoice_id)
         if invoice:
             # 添加租户名称
             invoice_dict = invoice.to_dict()
-            tenant = Tenant.query.get(invoice.tenant_id)
+            tenant = db.session.get(Tenant, invoice.tenant_id)
             if tenant:
                 invoice_dict['tenant_name'] = tenant.platform_name
             return invoice_dict
@@ -503,21 +583,23 @@ class BillingService:
     
     def pay_invoice(self, invoice_id, payment_method='balance'):
         """支付账单"""
-        invoice = self.get_invoice(invoice_id)
+        invoice = db.session.get(Invoice, invoice_id)
         if not invoice:
             return None
         
-        if invoice.get('status') == 'paid':
-            return invoice
+        if invoice.status == 'paid':
+            return self.get_invoice(invoice_id)
         
         # 更新账单状态
-        db_invoice = Invoice.query.get(invoice_id)
-        db_invoice.status = 'paid'
-        db_invoice.paid_at = datetime.utcnow()
-        db_invoice.payment_method = payment_method
-        db_invoice.transaction_id = f"TXN{int(datetime.utcnow().timestamp())}"
+        invoice.status = 'paid'
+        invoice.paid_at = datetime.utcnow()
+        invoice.payment_method = payment_method
+        invoice.transaction_id = f"TXN{int(datetime.utcnow().timestamp())}"
         
         db.session.commit()
+        
+        # 支付成功后激活订阅
+        self.activate_subscription_by_invoice(invoice_id)
         
         # 重新获取更新后的账单
         return self.get_invoice(invoice_id)
@@ -553,3 +635,30 @@ class BillingService:
             'pending_invoices': pending_invoices,
             'active_subscriptions': active_subscriptions
         }
+    
+    def update_invoice_status(self, invoice_id: int, status: str) -> bool:
+        """
+        更新账单状态
+
+        Args:
+            invoice_id: 账单ID
+            status: 状态 (pending, paid, cancelled, refunded)
+
+        Returns:
+            是否更新成功
+        """
+        try:
+            invoice = db.session.get(Invoice, invoice_id)
+            if not invoice:
+                return False
+
+            invoice.status = status
+            if status == 'paid':
+                invoice.paid_at = datetime.utcnow()
+
+            db.session.commit()
+            return True
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f"更新账单状态失败: {str(e)}")
+            return False

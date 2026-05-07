@@ -1,3 +1,4 @@
+# config/development.py
 import os
 from .base import BaseConfig
 
@@ -12,11 +13,11 @@ class DevelopmentConfig(BaseConfig):
     DEBUG = True
 
     # ------------------------------------------------
-    # PostgreSQL - 使用 Docker 服务名
+    # PostgreSQL
     # ------------------------------------------------
     SQLALCHEMY_DATABASE_URI = os.getenv(
         "DATABASE_URL", 
-        "postgresql://chatuser:chatpass@postgres:5432/chatdb"
+        "postgresql://chatuser:chatpass@172.21.0.3:5432/chatdb"
     )
 
     SQLALCHEMY_TRACK_MODIFICATIONS = False
@@ -27,22 +28,30 @@ class DevelopmentConfig(BaseConfig):
     LOG_LEVEL = os.getenv("LOG_LEVEL", "DEBUG")
 
     # ------------------------------------------------
-    # Redis
+    # Redis - 修复：优先使用 REDIS_URL 环境变量
     # ------------------------------------------------
-    REDIS_HOST = os.getenv("REDIS_HOST", "redis")
-    REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
-    REDIS_DB = int(os.getenv("REDIS_DB", 0))
-    REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "")
-
-    if REDIS_PASSWORD:
-        REDIS_URL = f"redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+    # 如果环境变量中有 REDIS_URL，直接使用
+    REDIS_URL = os.getenv("REDIS_URL")
+    
+    if REDIS_URL:
+        # 使用环境变量中的 REDIS_URL
+        pass
     else:
-        REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+        # 否则从各组件构建
+        REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
+        REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+        REDIS_DB = int(os.getenv("REDIS_DB", 0))
+        REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "")
+        
+        if REDIS_PASSWORD:
+            REDIS_URL = f"redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+        else:
+            REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
 
     # ------------------------------------------------
     # RabbitMQ (Celery Broker)
     # ------------------------------------------------
-    RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
+    RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "localhost")
     RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", 5672))
     RABBITMQ_USER = os.getenv("RABBITMQ_USER", "guest")
     RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "guest")
@@ -58,9 +67,9 @@ class DevelopmentConfig(BaseConfig):
     CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", REDIS_URL)
 
     # ------------------------------------------------
-    # JWT
+    # JWT - 继承 base.py 的配置
     # ------------------------------------------------
-    JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "dev-secret-key-change-in-production")
+    # JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "dev-secret-key-change-in-production")
 
     # ------------------------------------------------
     # OpenAI / LLM
